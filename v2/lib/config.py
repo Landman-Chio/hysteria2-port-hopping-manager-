@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Safe YAML config operations. Requires python3-yaml."""
-import os, sys, tempfile, ipaddress, re
+import os, sys, tempfile, ipaddress, re, subprocess
 from pathlib import Path
 import yaml
 
@@ -21,6 +21,42 @@ def save(path, value):
         os.chmod(tmp, 0o600); os.replace(tmp, p)
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
+
+def curl_quote(value):
+    return '"' + str(value).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"').replace("\\n", "") + '"'
+
+def probe_outbound(item):
+    lines = []
+    kind = item.get("type")
+    if kind == "socks5":
+        proxy = item.get("socks5", {})
+        lines.append("proxy = " + curl_quote("socks5h://" + proxy["addr"]))
+        if proxy.get("username"):
+            lines.append("proxy-user = " + curl_quote(proxy["username"] + ":" + proxy.get("password", "")))
+    elif kind == "http":
+        lines.append("proxy = " + curl_quote(item.get("http", {}).get("url", "")))
+    elif kind == "direct":
+        direct = item.get("direct", {})
+        bind = direct.get("bindIPv4") or direct.get("bindIPv6") or direct.get("bindDevice")
+        if bind: lines.append("interface = " + curl_quote(bind))
+    else:
+        raise ValueError("unsupported outbound type for probe")
+    fd, path = tempfile.mkstemp(prefix="hy2-curl-", text=True)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write("\\n".join(lines) + "\\n")
+        result = subprocess.run(
+            ["curl", "--config", path, "--connect-timeout", "5", "--max-time", "10",
+             "--fail", "--silent", "--show-error", "https://api.ipify.org"],
+            capture_output=True, text=True, check=False
+        )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "curl probe failed")
+        return result.stdout.strip()
+    finally:
+        try: os.unlink(path)
+        except FileNotFoundError: pass
 
 def main():
     cmd, *a = sys.argv[1:]
@@ -54,6 +90,16 @@ def main():
         yaml.safe_dump(item, sys.stdout, allow_unicode=True, sort_keys=False)
     elif cmd == "outbound-type":
         print(load(a[0]).get("type", "unknown"))
+    elif cmd == "probe-outbounds":
+        config = load(a[0])
+        failed = False
+        for item in config.get("outbounds", []):
+            try:
+                print(f"{item.get('name', 'unnamed')}: OK egress={probe_outbound(item)}")
+            except Exception as exc:
+                print(f"{item.get('name', 'unnamed')}: FAIL {exc}")
+                failed = True
+        if failed: raise SystemExit(1)
     elif cmd == "apply-outbound":
         config = load(a[0]); outbound = load(a[1])
         current = config.get("outbounds", [])
