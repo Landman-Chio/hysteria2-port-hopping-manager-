@@ -2,8 +2,8 @@
 # Hysteria 2 Port-Hopping Manager v1.4.4
 # Ubuntu 22.04/24.04. Dedicated service; does not modify S-UI/Xray.
 set -Eeuo pipefail
-VERSION="1.5.0"
-REPO_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh?cache=150multi"
+VERSION="1.5.1"
+REPO_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh?cache=151unicode"
 DOWNLOAD_TIMEOUT=30
 SERVICE="hysteria2-hop"
 BASE="/etc/hysteria2-hop"
@@ -604,6 +604,15 @@ uninstall(){
   info "服务和核心已删除；配置备份位于 $BACKUP"
   warn "如需连配置、二维码、节点链接及 hy2 命令一起删除，请使用菜单 9「彻底清理」。"
 }
+validate_node_id(){
+  local value="$1"
+  [[ -n "$value" && "\${#value}" -le 64 ]] || die "节点标识不能为空，最多 64 个字符"
+  printf '%s' "$value" | grep -Pq '\A[\p{Han}A-Za-z0-9./-]+\z' || die "节点标识仅支持中文、英文字母、数字、斜杠 /、小数点 . 和横杠 -"
+}
+node_key(){
+  printf '%s' "$1" | sha256sum | awk '{print substr($1,1,20)}'
+}
+
 node_range_available(){
   local wanted="$1" cfg existing a b c d
   check_range "$wanted"; a="$PSTART"; b="$PEND"
@@ -632,9 +641,12 @@ add_managed_node(){
   local masq_mode masq_url page_text web_dir auth label old_service old_config old_unit pstart pend
   echo
   info "创建独立节点：每个节点使用独立配置、systemd 服务和客户端文件。"
-  id="$(ask '节点标识（小写字母、数字、短横线，例如 hk2）')"
-  [[ "$id" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "节点标识格式无效"
-  node_dir="$MULTI/$id"; [[ ! -e "$node_dir" ]] || die "节点 $id 已存在"
+  id="$(ask '节点标识（支持中文、斜杠 /、小数点 .、横杠 -，例如 香港/节点.1-备用）')"
+  validate_node_id "$id"
+  local node_id_key
+  node_id_key="$(node_key "$id")"
+  node_dir="$MULTI/$node_id_key"
+  [[ ! -e "$node_dir" ]] || die "节点 $id 已存在"
   domain="$(ask '节点域名/SNI')"; check_domain "$domain"
   echo "TLS 证书方式："; echo "1) 使用已有证书（推荐）"; echo "2) 自动申请 Let's Encrypt（HTTP-01）"
   tls_mode="$(ask '请选择 [1/2]' '1')"
@@ -664,8 +676,9 @@ add_managed_node(){
     *) die "伪装选项无效" ;;
   esac
   old_service="$SERVICE"; old_config="$CONFIG"; old_unit="$UNIT"
-  SERVICE="$old_service-$id"; CONFIG="$node_dir/config.yaml"; UNIT="/etc/systemd/system/$SERVICE.service"
+  SERVICE="$old_service-n$node_id_key"; CONFIG="$node_dir/config.yaml"; UNIT="/etc/systemd/system/$SERVICE.service"
   mkdir -p "$node_dir"; chmod 700 "$node_dir"
+  printf '%s\n' "$id" > "$node_dir/id.txt"; chmod 600 "$node_dir/id.txt"
   setup_outbound > "$node_dir/outbound.yaml"
   auth="$(openssl rand -hex 24)"; label="$(ask '客户端显示名称' "$id")"
   {
@@ -713,22 +726,28 @@ managed_node_menu(){
   echo "4) 重启指定节点"
   echo "5) 删除指定节点"
   echo "0) 返回"
-  local choice id cfg node_dir old_service old_config old_unit
+  local choice id cfg node_dir old_service old_config old_unit node_id_key local_node_service
   read -r -p "请选择 [0-5]: " choice
   case "$choice" in
     1) add_managed_node ;;
     2)
       echo "主节点：$(systemctl is-active "$SERVICE" 2>/dev/null || true)（$SERVICE）"
       while IFS= read -r cfg; do
-        id="$(basename "$(dirname "$cfg")")"
-        echo "$id：$(systemctl is-active "$SERVICE-$id" 2>/dev/null || true)（$SERVICE-$id）"
+        id="$(cat "$(dirname "$cfg")/id.txt" 2>/dev/null || basename "$(dirname "$cfg")")"
+        node_id_key="$(basename "$(dirname "$cfg")")"
+        if [[ "$node_id_key" =~ ^[a-f0-9]{20}$ ]]; then local_node_service="$SERVICE-n$node_id_key"; else local_node_service="$SERVICE-$node_id_key"; fi
+        echo "$id：$(systemctl is-active "$local_node_service" 2>/dev/null || true)（$local_node_service）"
       done < <(find "$MULTI" -mindepth 2 -maxdepth 2 -type f -name config.yaml 2>/dev/null | sort)
       ;;
     3|4|5)
-      id="$(ask '输入节点标识')"; [[ "$id" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "节点标识格式无效"
-      node_dir="$MULTI/$id"; [[ -s "$node_dir/config.yaml" ]] || die "节点不存在：$id"
+      id="$(ask '输入节点标识')"; validate_node_id "$id"
+      node_id_key="$(node_key "$id")"
+      node_dir="$MULTI/$node_id_key"
+      if [[ ! -s "$node_dir/config.yaml" && -s "$MULTI/$id/config.yaml" ]]; then node_dir="$MULTI/$id"; node_id_key="$id"; fi
+      [[ -s "$node_dir/config.yaml" ]] || die "节点不存在：$id"
       old_service="$SERVICE"; old_config="$CONFIG"; old_unit="$UNIT"
-      SERVICE="$old_service-$id"; CONFIG="$node_dir/config.yaml"; UNIT="/etc/systemd/system/$SERVICE.service"
+      if [[ "$node_id_key" =~ ^[a-f0-9]{20}$ ]]; then SERVICE="$old_service-n$node_id_key"; else SERVICE="$old_service-$id"; fi
+      CONFIG="$node_dir/config.yaml"; UNIT="/etc/systemd/system/$SERVICE.service"
       case "$choice" in
         3) change_outbound ;;
         4) systemctl restart "$SERVICE"; systemctl --no-pager --full status "$SERVICE" || true ;;
@@ -767,7 +786,7 @@ menu(){
   echo "12) 检查并更新管理器（从 GitHub 获取最新版本）"
   echo "13) 查看 TLS / ACME 证书状态"
   echo "14) 开机自启动设置"
-  echo "15) 多节点管理（每个节点独立 SOCKS5 落地出口）"
+  echo "15) 多节点管理（节点标识支持中文、/、.、-）"
   echo "0) 退出"
   read -r -p "请选择 [0-15]: " choice
   case "$choice" in
