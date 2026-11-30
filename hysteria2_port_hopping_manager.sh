@@ -606,7 +606,7 @@ uninstall(){
 }
 validate_node_id(){
   local value="$1"
-  [[ -n "$value" && "\${#value}" -le 64 ]] || die "节点标识不能为空，最多 64 个字符"
+  [[ -n "$value" && "${#value}" -le 64 ]] || die "节点标识不能为空，最多 64 个字符"
   printf '%s' "$value" | grep -Pq '\A[\p{Han}A-Za-z0-9./-]+\z' || die "节点标识仅支持中文、英文字母、数字、斜杠 /、小数点 . 和横杠 -"
 }
 node_key(){
