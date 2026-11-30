@@ -29,7 +29,17 @@ install_manager(){
   if [[ ! -f "$source_path" && ! -e "$legacy" ]]; then
     curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$source_path"
   fi
-  if [[ -f "$source_path" && ! -e "$legacy" ]]; then install -m 0755 "$source_path" "$legacy"; fi
+  if [[ ! -e "$legacy" ]]; then
+    local legacy_tmp
+    legacy_tmp="$(mktemp)"
+    if [[ -f "$source_path" ]]; then cp "$source_path" "$legacy_tmp"; else
+      curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$legacy_tmp"
+    fi
+    sed -i 's#MANAGER="/usr/local/sbin/hy2-manager"#MANAGER="/usr/local/sbin/hy2-manager-v1.5"#; s#COMMAND="/usr/local/bin/hy2"#COMMAND="/usr/local/bin/hy2-v1.5"#' "$legacy_tmp"
+    install -m 0755 "$legacy_tmp" "$legacy"
+    rm -f "$legacy_tmp"
+    ln -sfn "$legacy" /usr/local/bin/hy2-v1.5
+  fi
   install -d -m 0755 "$V2_ROOT"
   if [[ -d "$SELF_DIR/v2" && "$SELF_DIR/v2" != "$V2_ROOT" ]]; then cp -a "$SELF_DIR/v2/." "$V2_ROOT/"; fi
   install -m 0755 "$0" "$target"
@@ -119,7 +129,7 @@ show_nodes(){
 node_actions(){
   local id svc choice
   id="$(select_node)"; svc="$(node_service "$id")"
-  echo "1) 状态诊断  2) 重启  3) 自动修复  4) 查看日志  5) 分配出口  6) 添加 ACL 规则"
+  echo "1) 状态诊断  2) 重启  3) 自动修复  4) 查看日志  5) 分配出口  6) 添加 ACL 规则  7) 删除节点"
   read -r -p "选择: " choice
   case "$choice" in
     1) node_health "$id" || true ;;
@@ -128,6 +138,17 @@ node_actions(){
     4) journalctl -u "$svc" -n 100 --no-pager ;;
     5) assign_outbound "$id" ;;
     6) edit_routes "$id" ;;
+    7)
+      [[ "$id" != main ]] || die "主节点不能通过 v2 菜单删除，请使用旧版卸载流程"
+      local confirm
+      read -r -p "确认删除节点 $id？输入 DELETE-$id: " confirm
+      [[ "$confirm" == "DELETE-$id" ]] || { info "已取消"; return; }
+      systemctl disable --now "$svc" 2>/dev/null || true
+      rm -f "/etc/systemd/system/$svc.service"
+      systemctl daemon-reload
+      rm -rf "$(node_path "$id")"
+      info "节点 $id 已删除；其他节点未修改。请手动检查云安全组和 UFW 规则。"
+      ;;
     *) warn "无效选项" ;;
   esac
 }
@@ -153,8 +174,11 @@ update_core(){
       warn "节点 $id 更新后未启动；恢复核心二进制"
       old="$(ls -1t "$HY_BIN".bak.* 2>/dev/null | head -n1)"
       [[ -z "$old" ]] || cp -a "$old" "$HY_BIN"
-      systemctl restart "$svc" || true
-      die "核心更新回滚；请逐个检查节点"
+      while IFS= read -r rollback_id; do
+        [[ -n "$rollback_id" ]] || continue
+        systemctl restart "$(node_service "$rollback_id")" || true
+      done < <(list_nodes)
+      die "核心更新回滚；已尝试重启全部节点，请逐个检查状态"
     fi
   done < <(list_nodes)
   info "核心更新完成"
