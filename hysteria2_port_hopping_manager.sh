@@ -2,7 +2,7 @@
 # Hysteria 2 Port-Hopping Manager v1.4.4
 # Ubuntu 22.04/24.04. Dedicated service; does not modify S-UI/Xray.
 set -Eeuo pipefail
-VERSION="1.5.1"
+VERSION="1.6.0"
 REPO_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh?cache=151unicode"
 DOWNLOAD_TIMEOUT=30
 SERVICE="hysteria2-hop"
@@ -149,6 +149,7 @@ After=network-online.target
 [Service]
 Type=simple
 User=root
+WorkingDirectory=/root
 ExecStart=$BIN server -c $CONFIG
 Restart=on-failure
 RestartSec=3
@@ -763,6 +764,151 @@ managed_node_menu(){
     0) return 0 ;;
     *) warn "无效选项" ;;
   esac
+  SERVICE="hysteria2-hop"
+  CONFIG="$BASE/config.yaml"
+  UNIT="/etc/systemd/system/${SERVICE}.service"
+}
+
+# -------------------- v1.6.0 全自动节点诊断与安全修复 --------------------
+diag_services(){
+  printf '%s\n' "$SERVICE"
+  find /etc/systemd/system -maxdepth 1 -type f -name "\${SERVICE}-n*.service" -printf '%f\n' 2>/dev/null | sed 's/\.service$//' | sort -u
+}
+diag_config_for(){
+  local svc="$1" key
+  if [[ "$svc" == "$SERVICE" ]]; then printf '%s' "$CONFIG"; return; fi
+  key="$(printf '%s' "$svc" | sed "s/^\${SERVICE}-n//")"
+  [[ -s "$MULTI/$key/config.yaml" ]] && printf '%s' "$MULTI/$key/config.yaml"
+}
+diag_one(){
+  local svc="$1" cfg active wd domain range first cert expiry epoch days ip logs
+  cfg="$(diag_config_for "$svc")"
+  active="$(systemctl is-active "$svc" 2>/dev/null || true)"
+  wd="$(systemctl show "$svc" -p WorkingDirectory --value 2>/dev/null || true)"
+  echo
+  echo "---- $svc ----"
+  echo "服务状态：$active；工作目录：\${wd:-未设置（systemd 默认 /）}"
+  echo "开机启动：$(systemctl is-enabled "$svc" 2>/dev/null || echo unknown)"
+  echo "重启次数：$(systemctl show "$svc" -p NRestarts --value 2>/dev/null || echo unknown)"
+  if [[ -z "$cfg" || ! -s "$cfg" ]]; then echo "[故障] 找不到节点配置：$cfg"; return; fi
+  domain="$(awk '/^acme:/{a=1;next} a && /^[^ ]/{a=0} a && /- /{sub(/.*- /,"");gsub(/"/,"");print;exit} /^tls:/{t=1;next} t && /^[^ ]/{t=0} t && /sni:/{sub(/.*sni: */,"");gsub(/"/,"");print;exit}' "$cfg")"
+  range="$(sed -n 's/^listen: ":\([0-9][0-9]*-[0-9][0-9]*\)".*/\1/p' "$cfg" | head -n1)"
+  echo "配置：$cfg"
+  echo "域名/SNI：\${domain:-未识别}；UDP 范围：\${range:-未识别}"
+  if [[ -n "$domain" ]]; then
+    ip="$(getent ahostsv4 "$domain" 2>/dev/null | awk 'NR==1{print $1}')"
+    echo "DNS A 解析：\${ip:-失败/无 IPv4 记录}"
+    if grep -q '^acme:' "$cfg"; then
+      cert="$(find /root/acme/certificates -type f -name "$domain.crt" 2>/dev/null | head -n1)"
+      if [[ -n "$cert" ]] && openssl x509 -in "$cert" -noout -checkhost "$domain" >/dev/null 2>&1; then
+        expiry="$(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2-)"
+        epoch="$(date -d "$expiry" +%s 2>/dev/null || echo 0)"
+        days=$(( (epoch-$(date +%s))/86400 ))
+        echo "[正常] /root ACME 缓存证书匹配；到期：$expiry（约 $days 天）"
+      else
+        echo "[故障] /root/acme 中没有找到匹配的有效证书缓存"
+      fi
+    else
+      cert="$(awk '/^[[:space:]]*cert:/{gsub(/"/,"",$2);print $2;exit}' "$cfg")"
+      if [[ -n "$cert" && -f "$cert" ]] && openssl x509 -in "$cert" -noout -checkhost "$domain" >/dev/null 2>&1; then echo "[正常] 外部证书文件存在且域名匹配"
+      else echo "[故障] 外部证书不存在、不可读或域名不匹配：$cert"; fi
+    fi
+  fi
+  if [[ -n "$range" ]]; then
+    first="\${range%%-*}"
+    if ss -H -lun 2>/dev/null | grep -Eq "[:.]$first$"; then echo "[正常] 检测到首端口 $first/UDP 监听"
+    else echo "[故障] 未检测到首端口 $first/UDP 监听"; fi
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+      ufw status 2>/dev/null | grep -F "$range" >/dev/null && echo "[提示] UFW 中发现端口范围规则，请人工核对 UDP/方向" || echo "[警告] UFW 未发现完全匹配的端口范围规则"
+    else echo "[提示] UFW 未启用/未安装；云厂商安全组无法从 VPS 内部验证"; fi
+  fi
+  logs="$(journalctl -u "$svc" -n 100 --no-pager 2>/dev/null || true)"
+  if grep -Eqi 'rateLimited|too many failed authorizations|HTTP 429' <<<"$logs"; then
+    echo "[故障] 检测到 Let's Encrypt HTTP 429 限流；不要连续重启/重复申请"
+    grep -Ei 'rateLimited|retry after' <<<"$logs" | tail -n 2 | sed 's/^/  /'
+  fi
+  if grep -Eqi 'challenge.*(failed|error)|authorization.*(invalid|failed)' <<<"$logs"; then echo "[故障] ACME 验证异常：检查 DNS、TCP 80、Nginx challenge 转发"; fi
+  if grep -Eqi 'address already in use|failed to listen|bind:' <<<"$logs"; then echo "[故障] 端口绑定失败：检查端口冲突和其他服务"; fi
+  if grep -Eqi 'invalid config|yaml:|failed to load server config' <<<"$logs"; then echo "[故障] 配置加载失败：检查 YAML、字段和核心版本"; fi
+  if grep -Eqi 'permission denied|no such file' <<<"$logs"; then echo "[故障] 文件路径/权限问题：检查证书、私钥、工作目录"; fi
+}
+diagnose_all(){
+  need_root
+  local svc report_dir report
+  report_dir="/root/hy2-diagnostics"; mkdir -p "$report_dir"; chmod 700 "$report_dir"
+  report="$report_dir/diagnosis-$(date +%Y%m%d-%H%M%S).txt"
+  {
+    echo "Hysteria 2 Manager v$VERSION 诊断报告 - $(date -Is)"
+    . /etc/os-release 2>/dev/null; echo "系统：\${PRETTY_NAME:-unknown}；内核：$(uname -r)；架构：$(uname -m)"
+    echo "核心：$("$BIN" version 2>&1 | head -n1 || true)"
+    echo "公网 IPv4：$(curl -4fsS --connect-timeout 4 --max-time 6 https://api.ipify.org 2>/dev/null || echo 无法获取)"
+    echo "时间同步：$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo 未知)"
+    echo "UFW：$(ufw status 2>/dev/null | head -n1 || echo 未安装/不可用)"
+    echo
+    echo "========== 节点检查 =========="
+    while IFS= read -r svc; do [[ -n "$svc" ]] && diag_one "$svc"; done < <(diag_services)
+    echo
+    echo "========== 限制说明 =========="
+    echo "本机无法确认云厂商安全组、远端网络 UDP 丢包、客户端网络限制及上游 SOCKS5 是否支持 UDP。"
+    echo "报告不输出配置正文和认证密码；分享链接、IP、域名和邮箱仍可能属于隐私信息。"
+  } 2>&1 | tee "$report"
+  chmod 600 "$report"
+  info "诊断报告已保存：$report"
+}
+repair_managed_services(){
+  need_root
+  local svc dir logs answer
+  echo "将为本管理器主节点和多节点设置 WorkingDirectory=/root、启动频率保护。"
+  echo "不会修改 Nginx、防火墙规则、云安全组、节点密码或出站代理。"
+  read -r -p "确认修复？输入 FIX: " answer
+  [[ "$answer" == "FIX" ]] || { info "已取消"; return 0; }
+  mkdir -p "$BACKUP"; chmod 700 "$BACKUP"
+  while IFS= read -r svc; do
+    [[ -n "$svc" ]] || continue
+    dir="/etc/systemd/system/$svc.service.d"
+    mkdir -p "$dir"
+    [[ ! -f "$dir/10-hy2-manager.conf" ]] || cp -a "$dir/10-hy2-manager.conf" "$BACKUP/$svc.dropin.$(date +%Y%m%d-%H%M%S).bak"
+    cat > "$dir/10-hy2-manager.conf" <<'EOF'
+[Unit]
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+WorkingDirectory=/root
+RestartSec=10
+EOF
+    chmod 644 "$dir/10-hy2-manager.conf"
+    info "$svc：已写入工作目录修复"
+  done < <(diag_services)
+  systemctl daemon-reload
+  while IFS= read -r svc; do
+    [[ -n "$svc" ]] || continue
+    logs="$(journalctl -u "$svc" -n 100 --no-pager 2>/dev/null || true)"
+    if grep -Eqi 'rateLimited|too many failed authorizations|HTTP 429' <<<"$logs"; then
+      systemctl stop "$svc" 2>/dev/null || true
+      warn "$svc：发现 ACME 429，已停止重试风暴；请按日志 retry after 时间等待后再启动"
+    else
+      systemctl restart "$svc" || true
+      sleep 3
+      systemctl is-active --quiet "$svc" && info "$svc：重启后运行正常" || warn "$svc：仍未运行，请重新诊断并查看日志"
+    fi
+  done < <(diag_services)
+  info "修复流程结束；请重新运行全面诊断验证结果。"
+}
+diagnostics_menu(){
+  need_root
+  echo "========== 全自动节点诊断与安全修复 =========="
+  echo "1) 全面诊断（只读）"
+  echo "2) 自动修复安全项目（systemd 工作目录/启动频率保护）"
+  echo "0) 返回"
+  local choice
+  read -r -p "请选择 [0-2]: " choice
+  case "$choice" in
+    1) diagnose_all ;;
+    2) diagnose_all; repair_managed_services ;;
+    0) return 0 ;;
+    *) warn "无效选项" ;;
+  esac
 }
 
 menu(){
@@ -787,8 +933,9 @@ menu(){
   echo "13) 查看 TLS / ACME 证书状态"
   echo "14) 开机自启动设置"
   echo "15) 多节点管理（节点标识支持中文、/、.、-）"
+  echo "16) 全自动节点诊断与安全修复"
   echo "0) 退出"
-  read -r -p "请选择 [0-15]: " choice
+  read -r -p "请选择 [0-16]: " choice
   case "$choice" in
     1) install_or_configure ;;
     2) update_core ;;
@@ -805,6 +952,7 @@ menu(){
     13) certificate_status ;;
     14) autostart_settings ;;
     15) managed_node_menu ;;
+    16) diagnostics_menu ;;
     0) exit 0 ;;
     *) die "无效选项" ;;
   esac

@@ -1,6 +1,6 @@
 # Hysteria 2 Port-Hopping Manager
 
-**Version: v1.4.4
+**Version: v1.6.0
 **Platform:** Ubuntu 22.04 / 24.04 (Debian-based systems may work)
 
 A Bash-based interactive manager for deploying and maintaining a standalone Hysteria 2 port-hopping server. It is designed to coexist with S-UI/Xray and does not intentionally modify their configuration.
@@ -64,3 +64,15 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port
 - List, restart, and delete additional nodes independently.
 - Use non-overlapping UDP port ranges for nodes on the same VPS. Open each range in the cloud firewall/security group.
 - For multiple nodes, existing certificates are recommended. Multiple HTTP-01 ACME instances may compete for TCP port 80.
+
+
+## v1.6.0 additions
+
+- Full diagnostics for the manager's main node and managed multi-nodes: systemd status/restart count/working directory, DNS A resolution, ACME cache certificate and expiry, UDP listener, UFW hints, and recent journal error classification.
+- New menu item 16: read-only diagnostic report, or an explicitly confirmed safe repair for manager-owned systemd units.
+- New main and multi-node services set `WorkingDirectory=/root`, keeping the default Hysteria ACME storage path consistent across interactive and systemd launches.
+- Safe repair adds a systemd start-rate limit and backs up any existing manager diagnostic drop-in. If recent logs show Let's Encrypt HTTP 429, the tool stops the repeated restart loop instead of immediately requesting another certificate.
+- Diagnostic reports are stored with root-only permissions under `/root/hy2-diagnostics/`. They omit configuration bodies and credentials, but may still contain hostnames and IP addresses.
+- Added GitHub Actions checks for shell syntax and required diagnostic features.
+
+The diagnostic tool cannot independently verify a cloud-provider security group, remote client connectivity, UDP packet loss outside the VPS, or whether a third-party SOCKS5 provider supports UDP. Those cases are reported as external checks rather than guessed.
