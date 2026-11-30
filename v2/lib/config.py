@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Safe YAML config operations. Requires python3-yaml."""
+import os, sys, tempfile
+from pathlib import Path
+import yaml
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        value = yaml.safe_load(f) or {}
+    if not isinstance(value, dict):
+        raise ValueError("top-level YAML must be a mapping")
+    return value
+
+def save(path, value):
+    p = Path(path); p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=p.name + ".", dir=str(p.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            yaml.safe_dump(value, f, allow_unicode=True, sort_keys=False)
+            f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp, 0o600); os.replace(tmp, p)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+
+def main():
+    cmd, *a = sys.argv[1:]
+    if cmd == "validate":
+        load(a[0]); print("valid")
+    elif cmd == "listen":
+        print(str(load(a[0]).get("listen", "")))
+    elif cmd == "outbound-write":
+        oid, kind, *v = a
+        if kind == "socks5":
+            item = {"name": oid, "type": "socks5", "socks5": {"addr": v[0]}}
+            if v[1]: item["socks5"].update(username=v[1], password=v[2])
+        elif kind == "direct":
+            direct = {"mode": "auto"}
+            if v[0]: direct["bindIPv4"] = v[0]
+            if v[1]: direct["bindIPv6"] = v[1]
+            if v[2]: direct["bindDevice"] = v[2]
+            if v[2] and (v[0] or v[1]): raise ValueError("bindDevice is mutually exclusive with bindIPv4/bindIPv6")
+            item = {"name": oid, "type": "direct", "direct": direct}
+        elif kind == "http":
+            item = {"name": oid, "type": "http", "http": {"url": v[0], "insecure": False}}
+        else: raise ValueError("unsupported outbound type")
+        yaml.safe_dump(item, sys.stdout, allow_unicode=True, sort_keys=False)
+    elif cmd == "outbound-type":
+        print(load(a[0]).get("type", "unknown"))
+    elif cmd == "apply-outbound":
+        config = load(a[0]); outbound = load(a[1])
+        current = config.get("outbounds", [])
+        if not isinstance(current, list): raise ValueError("outbounds must be a list")
+        config["outbounds"] = [x for x in current if x.get("name") != outbound["name"]] + [outbound]
+        save(a[0], config)
+    elif cmd == "route-add":
+        cfg, route_path, outbound, expr = a
+        config = load(cfg)
+        names = {x.get("name") for x in config.get("outbounds", []) if isinstance(x, dict)}
+        if outbound not in names and outbound.lower() not in {"direct", "reject", "default"}:
+            raise ValueError("outbound does not exist in this node config")
+        p = Path(route_path); rules = []
+        if p.exists():
+            rules = yaml.safe_load(p.read_text(encoding="utf-8")) or []
+            if not isinstance(rules, list): raise ValueError("ACL rules file must be a list")
+        rules.append({"outbound": outbound, "match": expr})
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(yaml.safe_dump(rules, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        os.chmod(p, 0o600)
+        config["acl"] = {"rulesFile": str(p)}
+        save(cfg, config)
+    else: raise ValueError("unknown operation")
+if __name__ == "__main__":
+    try: main()
+    except Exception as e:
+        print(f"config helper: {e}", file=sys.stderr); raise SystemExit(1)
