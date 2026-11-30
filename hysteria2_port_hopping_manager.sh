@@ -837,7 +837,7 @@ diag_network_checks(){
   esac
   if [[ -n "$range" ]]; then
     echo "  [端口] UDP 监听（范围内最多显示 8 条）："
-    ss -H -lunp 2>/dev/null | awk -v lo="$(cut -d- -f1 <<<"$range")" -v hi="$(cut -d- -f2 <<<"$range")" '{if(match($0,/[0-9]+$/)){p=substr($0,RSTART,RLENGTH)+0;if(p>=lo && p<=hi)print "    "$0}}' | head -n 8
+    ss -H -lunp 2>/dev/null | awk -v lo="$(cut -d- -f1 <<<"$range")" -v hi="$(cut -d- -f2 <<<"$range")" '{v=$5;if(match(v,/[0-9]+$/)){p=substr(v,RSTART,RLENGTH)+0;if(p>=lo && p<=hi)print "    "$0}}' | head -n 8
     if command -v nft >/dev/null 2>&1; then
       nft list ruleset 2>/dev/null | grep -Eq "$range|$(cut -d- -f1 <<<"$range")" && echo "  [防火墙] nftables 有可能相关的规则（需核对方向/协议/链）" || echo "  [防火墙] 未发现明显 nftables 端口文本匹配；不能据此断定放行"
     fi
