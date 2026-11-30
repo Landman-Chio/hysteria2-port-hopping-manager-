@@ -23,7 +23,8 @@ def save(path, value):
         if os.path.exists(tmp): os.unlink(tmp)
 
 def curl_quote(value):
-    return '"' + str(value).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"').replace("\\n", "") + '"'
+    value = str(value).replace("\r", "").replace("\n", "")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 def probe_outbound(item):
     lines = []
@@ -38,14 +39,15 @@ def probe_outbound(item):
     elif kind == "direct":
         direct = item.get("direct", {})
         bind = direct.get("bindIPv4") or direct.get("bindIPv6") or direct.get("bindDevice")
-        if bind: lines.append("interface = " + curl_quote(bind))
+        if bind:
+            lines.append("interface = " + curl_quote(bind))
     else:
         raise ValueError("unsupported outbound type for probe")
     fd, path = tempfile.mkstemp(prefix="hy2-curl-", text=True)
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write("\\n".join(lines) + "\\n")
+            stream.write("\n".join(lines) + "\n")
         result = subprocess.run(
             ["curl", "--config", path, "--connect-timeout", "5", "--max-time", "10",
              "--fail", "--silent", "--show-error", "https://api.ipify.org"],
@@ -55,8 +57,10 @@ def probe_outbound(item):
             raise RuntimeError(result.stderr.strip() or "curl probe failed")
         return result.stdout.strip()
     finally:
-        try: os.unlink(path)
-        except FileNotFoundError: pass
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
 
 def main():
     cmd, *a = sys.argv[1:]
