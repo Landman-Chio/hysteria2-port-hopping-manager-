@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,33 @@ class ConfigHelperTests(unittest.TestCase):
             run("route-add", cfg, routes, "hk", 'suffix("example.com")')
             self.assertEqual(yaml.safe_load(routes.read_text())[0]["outbound"], "hk")
             self.assertEqual(yaml.safe_load(cfg.read_text())["acl"]["rulesFile"], str(routes))
+
+    def test_outbound_probe_uses_private_curl_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.yaml"
+            fakebin = Path(tmp) / "bin"
+            fakebin.mkdir()
+            curl = fakebin / "curl"
+            curl.write_text("""#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--config" ]; then cat "$2" > "$CURL_CONFIG_LOG"; fi
+  printf '%s\\n' "$1" >> "$CURL_ARGS_LOG"
+  shift
+done
+echo 198.51.100.8
+""")
+            curl.chmod(0o755)
+            cfg.write_text(yaml.safe_dump({"outbounds": [{"name": "private", "type": "socks5",
+                "socks5": {"addr": "127.0.0.1:1080", "username": "user", "password": "p@ss"}}]}))
+            env = os.environ.copy()
+            env["PATH"] = str(fakebin) + os.pathsep + env["PATH"]
+            env["CURL_CONFIG_LOG"] = str(Path(tmp) / "curl.conf")
+            env["CURL_ARGS_LOG"] = str(Path(tmp) / "curl.args")
+            result = subprocess.run([sys.executable, str(HELPER), "probe-outbounds", str(cfg)],
+                                    env=env, text=True, capture_output=True, check=True)
+            self.assertIn("egress=198.51.100.8", result.stdout)
+            self.assertIn("proxy-user = \\"user:p@ss\\"", Path(env["CURL_CONFIG_LOG"]).read_text())
+            self.assertNotIn("p@ss", Path(env["CURL_ARGS_LOG"]).read_text())
 
     def test_node_builder_creates_hop_listener(self):
         with tempfile.TemporaryDirectory() as tmp:
