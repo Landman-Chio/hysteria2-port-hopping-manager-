@@ -117,14 +117,23 @@ def main():
         if outbound not in names and outbound.lower() not in {"direct", "reject", "default"}:
             raise ValueError("outbound does not exist in this node config")
         p = Path(route_path); rules = []
+        existing_acl = config.get("acl", {}) or {}
         if p.exists():
             rules = yaml.safe_load(p.read_text(encoding="utf-8")) or []
-            if not isinstance(rules, list): raise ValueError("ACL rules file must be a list")
+        elif existing_acl.get("rules"):
+            rules = existing_acl["rules"]
+        elif existing_acl.get("rulesFile"):
+            old_rules = Path(existing_acl["rulesFile"])
+            if old_rules.is_file():
+                rules = yaml.safe_load(old_rules.read_text(encoding="utf-8")) or []
+        if not isinstance(rules, list): raise ValueError("ACL rules must be a YAML list")
         rules.append({"outbound": outbound, "match": expr})
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(yaml.safe_dump(rules, allow_unicode=True, sort_keys=False), encoding="utf-8")
         os.chmod(p, 0o600)
-        config["acl"] = {"rulesFile": str(p)}
+        preserved_acl = {k: v for k, v in existing_acl.items() if k not in {"rules", "rulesFile"}}
+        preserved_acl["rulesFile"] = str(p)
+        config["acl"] = preserved_acl
         save(cfg, config)
     else: raise ValueError("unknown operation")
 if __name__ == "__main__":
