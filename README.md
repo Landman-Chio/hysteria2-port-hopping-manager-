@@ -60,3 +60,8 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port
 - List, restart, and delete additional nodes independently.
 - Use non-overlapping UDP port ranges for nodes on the same VPS. Open each range in the cloud firewall/security group.
 - For multiple nodes, existing certificates are recommended. Multiple HTTP-01 ACME instances may compete for TCP port 80.
+
+
+## v2.0.0 development preview
+
+A separate staging implementation is available on branch `feature/v2.0.0-multi-node-manager`. It adds modular multi-node management, SOCKS5 and local source-IP outbound profiles, per-node ACL routing, migration discovery, configuration backups, and CI checks. It is **not yet a production replacement** for the stable v1.5.0 manager; see [README-v2.0.0.md](README-v2.0.0.md) for the feature matrix, limitations, staging install command, and test plan.
