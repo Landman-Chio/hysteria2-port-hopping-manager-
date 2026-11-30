@@ -3,7 +3,7 @@ on:
   push:
     branches:
       - main
-      - feature/v1.6.0-auto-diagnostics
+      - feature/v1.7.0-socks5-probe-retest
   pull_request:
   workflow_dispatch:
 jobs:
@@ -20,7 +20,9 @@ jobs:
       - name: Required diagnostics features
         run: |
           grep -q 'VERSION="1.6.0"' hysteria2_port_hopping_manager_v1.6.0.sh
-          grep -q 'VERSION="1.6.1"' hysteria2_port_hopping_manager.sh
+          grep -q 'VERSION="1.7.0"' hysteria2_port_hopping_manager.sh
+          grep -q 'diag_socks5_probe' hysteria2_port_hopping_manager.sh
+          grep -q 'UDP ASSOCIATE' hysteria2_port_hopping_manager.sh
           bash -n hysteria2_port_hopping_manager.sh
           grep -q 'diag_network_checks' hysteria2_port_hopping_manager.sh
           grep -q 'diag_check_cert_pair' hysteria2_port_hopping_manager.sh
