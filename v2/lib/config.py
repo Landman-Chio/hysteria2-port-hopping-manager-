@@ -31,7 +31,7 @@ def main():
     elif cmd == "outbound-write":
         oid, kind, *v = a
         if kind == "socks5":
-            if not re.match(r"^(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]{1,5}$", v[0]):
+            if not re.match(r"^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}$", v[0]):
                 raise ValueError("SOCKS5 address must be host:port or [IPv6]:port")
             port = int(v[0].rsplit(":", 1)[1])
             if not 1 <= port <= 65535: raise ValueError("SOCKS5 port out of range")
