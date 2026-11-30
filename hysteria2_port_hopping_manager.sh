@@ -2,7 +2,7 @@
 # Hysteria 2 Port-Hopping Manager v1.4.4
 # Ubuntu 22.04/24.04. Dedicated service; does not modify S-UI/Xray.
 set -Eeuo pipefail
-VERSION="1.6.1"
+VERSION="1.7.0"
 REPO_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh?cache=151unicode"
 DOWNLOAD_TIMEOUT=30
 SERVICE="hysteria2-hop"
@@ -803,6 +803,37 @@ diag_check_cert_pair(){
   echo "证书到期：$expiry（剩余约 $days 天）"
   (( days > 14 )) || echo "[警告] 证书已过期或将在 14 天内到期"
 }
+# SOCKS5 protocol probe; credentials are never read or printed.
+diag_socks5_probe(){
+  local host="$1" port="$2"
+  command -v python3 >/dev/null 2>&1 || { echo "[提示] 未安装 Python 3，跳过 SOCKS5 协议探测"; return 3; }
+  python3 - "$host" "$port" <<'PY'
+import socket, struct, sys
+host, port = sys.argv[1], int(sys.argv[2])
+def exact(s,n):
+ d=b""
+ while len(d)<n:
+  x=s.recv(n-len(d))
+  if not x: raise OSError("connection closed")
+  d+=x
+ return d
+try:
+ with socket.create_connection((host,port),timeout=4) as s:
+  s.settimeout(4); s.sendall(bytes([5,2,0,2])); ver,method=exact(s,2)
+  if ver!=5 or method==255: print("[故障] SOCKS5 握手失败"); sys.exit(1)
+  if method==2: print("[提示] SOCKS5 要求用户名/密码认证；本探测不会读取或尝试凭据"); sys.exit(2)
+  if method!=0: print("[提示] SOCKS5 选择了不支持的认证方式"); sys.exit(2)
+  s.sendall(bytes([5,3,0,1,0,0,0,0,0,0])); ver,rep,_,atyp=exact(s,4)
+  if atyp==1: addr=socket.inet_ntop(socket.AF_INET,exact(s,4))
+  elif atyp==4: addr=socket.inet_ntop(socket.AF_INET6,exact(s,16))
+  elif atyp==3: addr=exact(s,exact(s,1)[0]).decode("idna","replace")
+  else: raise OSError("invalid relay address type")
+  rp=struct.unpack("!H",exact(s,2))[0]
+  if rep==0: print("[正常] SOCKS5 UDP ASSOCIATE 请求被接受"); print("[提示] relay=%s:%d；尚未验证真实 UDP 数据转发"%(addr,rp)); sys.exit(0)
+  print("[警告] UDP ASSOCIATE 被拒绝，状态码：%d"%rep); sys.exit(1)
+except Exception as e: print("[故障] SOCKS5 协议探测失败：%s"%(str(e)[:160])); sys.exit(1)
+PY
+}
 diag_network_checks(){
   local cfg="$1" domain="$2" range="$3" logs="$4" mode addr host port owner nginx_dump dns4 dns6
   dns4="$(getent ahostsv4 "$domain" 2>/dev/null | awk '!seen[$1]++{printf "%s ",$1}' | cut -c1-160)"
@@ -827,9 +858,9 @@ diag_network_checks(){
       echo "  [出口] SOCKS5：$( [[ -n "$addr" ]] && echo "$addr" || echo 地址未识别 )（凭据已隐藏）"
       host="$(sed -E 's/^\[([^]]+)\]:([0-9]+)$/\1/;t; s/:([0-9]+)$//' <<<"$addr")"
       port="$(sed -nE 's/^.*:([0-9]+)$/\1/p' <<<"$addr")"
-      if [[ -n "$host" && -n "$port" ]] && timeout 4 bash -c ":</dev/tcp/$host/$port" 2>/dev/null; then
-        echo "  [正常] SOCKS5 上游 TCP 端口可连接（不代表认证成功或支持 UDP）"
-      else echo "  [故障] SOCKS5 上游 TCP 连接失败；检查地址、端口、路由和供应商 ACL"; fi
+      if [[ -n "$host" && -n "$port" ]]; then
+        diag_socks5_probe "$host" "$port" || true
+      else echo "[故障] SOCKS5 地址格式无法解析；检查 host:port"; fi
       ;;
     http) echo "  [出口] HTTP/HTTPS 代理仅支持 TCP；不能作为 Hysteria UDP 转发出口" ;;
     direct) echo "  [出口] direct 直连" ;;

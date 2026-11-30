@@ -1,6 +1,6 @@
 # Hysteria 2 Port-Hopping Manager
 
-**Version: v1.6.1
+**Version: v1.7.0
 **Platform:** Ubuntu 22.04 / 24.04 (Debian-based systems may work)
 
 A Bash-based interactive manager for deploying and maintaining a standalone Hysteria 2 port-hopping server. It is designed to coexist with S-UI/Xray and does not intentionally modify their configuration.
@@ -87,3 +87,13 @@ The diagnostic tool cannot independently verify a cloud-provider security group,
 - Add Bash smoke tests for quoted/unquoted listen ranges and ACME/TLS domain extraction; run them in GitHub Actions.
 
 Limitations: a successful TCP connection to a SOCKS5 server does not validate its credentials or UDP ASSOCIATE support. Local firewall inspection cannot verify cloud security groups or end-to-end UDP reachability. Nginx configuration presence is only a hint; the HTTP-01 challenge path still needs an actual CA validation.
+
+
+## v1.7.0 SOCKS5 protocol diagnostics
+
+- Probe SOCKS5 greeting and request UDP ASSOCIATE when the server permits no-auth negotiation.
+- If username/password authentication is required, report that authenticated probing was skipped; credentials are never read or printed.
+- Report the relay endpoint and distinguish an accepted UDP ASSOCIATE control request from verified end-to-end UDP forwarding.
+- Add a local mock SOCKS5 server test to CI.
+
+Limit: this does not send a real UDP datagram through the relay. A remote endpoint/client probe is still needed to confirm actual UDP forwarding.
