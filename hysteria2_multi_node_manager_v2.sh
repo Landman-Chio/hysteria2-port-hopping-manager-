@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # Hysteria 2 Multi-Node Manager v2.0.0
 set -Eeuo pipefail
-SELF_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
+SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 V2_ROOT="$SELF_DIR/v2"
-if [[ ! -d "$V2_ROOT/lib" ]]; then V2_ROOT="/usr/local/lib/hy2-manager-v2"; fi
+if [[ ! -d "$V2_ROOT/lib" ]]; then
+  V2_ROOT="/usr/local/lib/hy2-manager-v2"
+  install -d -m 0755 "$V2_ROOT/lib"
+  RAW_BASE="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/feature/v2.0.0-multi-node-manager"
+  for module in common.sh outbound.sh routing.sh health.sh migrate.sh; do
+    curl -fsSL "$RAW_BASE/v2/lib/$module" -o "$V2_ROOT/lib/$module"
+  done
+  for helper in config.py node.py; do
+    curl -fsSL "$RAW_BASE/v2/lib/$helper" -o "$V2_ROOT/lib/$helper"
+  done
+  chmod 0644 "$V2_ROOT/lib/"*
+fi
 source "$V2_ROOT/lib/common.sh"
 source "$V2_ROOT/lib/outbound.sh"
 source "$V2_ROOT/lib/routing.sh"
@@ -15,9 +26,12 @@ install_manager(){
   local target="/usr/local/sbin/hy2-manager" legacy="/usr/local/sbin/hy2-manager-v1.5"
   local source_path="$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh"
   if [[ -f "$target" && ! "$target" -ef "$0" ]]; then cp -a "$target" "$target.bak.$(date +%Y%m%d-%H%M%S)"; fi
+  if [[ ! -f "$source_path" && ! -e "$legacy" ]]; then
+    curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$source_path"
+  fi
   if [[ -f "$source_path" && ! -e "$legacy" ]]; then install -m 0755 "$source_path" "$legacy"; fi
   install -d -m 0755 "$V2_ROOT"
-  cp -a "$SELF_DIR/v2/." "$V2_ROOT/"
+  if [[ -d "$SELF_DIR/v2" && "$SELF_DIR/v2" != "$V2_ROOT" ]]; then cp -a "$SELF_DIR/v2/." "$V2_ROOT/"; fi
   install -m 0755 "$0" "$target"
   ln -sfn "$target" /usr/local/bin/hy2
   info "v2 管理器已安装；旧版入口保留为 hy2-manager-v1.5"
@@ -57,14 +71,14 @@ new_node(){
   [[ -f "$cert" && -f "$key" && "$cert" == /* && "$key" == /* ]] || die "证书或私钥文件无效"
   read -r -p "UDP 端口跳跃范围（如 30000-30100）: " range
   [[ "$range" =~ ^([0-9]{1,5})-([0-9]{1,5})$ ]] || die "端口范围格式错误"
-  start=$((10#\${BASH_REMATCH[1]})); end=$((10#\${BASH_REMATCH[2]}))
+  start=$((10#${BASH_REMATCH[1]})); end=$((10#${BASH_REMATCH[2]}))
   (( start >= 1024 && end <= 65535 && start < end )) || die "端口范围无效"
   local other cfg other_range
   while IFS= read -r other; do
     cfg="$(node_config "$other")"
     other_range="$(python3 "$V2_ROOT/lib/config.py" listen "$cfg" 2>/dev/null | grep -oE '[0-9]+-[0-9]+' | head -n1 || true)"
     if [[ "$other_range" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-      local os=$((10#\${BASH_REMATCH[1]})) oe=$((10#\${BASH_REMATCH[2]}))
+      local os=$((10#${BASH_REMATCH[1]})) oe=$((10#${BASH_REMATCH[2]}))
       (( end < os || start > oe )) || die "端口范围与节点 $other 冲突：$other_range"
     fi
   done < <(list_nodes)
@@ -152,6 +166,10 @@ legacy_menu(){
 }
 menu(){
   need_root; ensure_layout
+  if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+    command -v apt-get >/dev/null 2>&1 || die "缺少 PyYAML，请安装 python3-yaml"
+    apt-get update -y && apt-get install -y python3-yaml
+  fi
   echo "=================================================="
   echo " Hysteria 2 Multi-Node Manager v$V2_VERSION"
   echo "=================================================="
