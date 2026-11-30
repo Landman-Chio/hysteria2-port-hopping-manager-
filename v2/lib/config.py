@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Safe YAML config operations. Requires python3-yaml."""
-import os, sys, tempfile
+import os, sys, tempfile, ipaddress, re
 from pathlib import Path
 import yaml
 
@@ -31,12 +31,20 @@ def main():
     elif cmd == "outbound-write":
         oid, kind, *v = a
         if kind == "socks5":
+            if not re.match(r"^(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]{1,5}$", v[0]):
+                raise ValueError("SOCKS5 address must be host:port or [IPv6]:port")
+            port = int(v[0].rsplit(":", 1)[1])
+            if not 1 <= port <= 65535: raise ValueError("SOCKS5 port out of range")
             item = {"name": oid, "type": "socks5", "socks5": {"addr": v[0]}}
             if v[1]: item["socks5"].update(username=v[1], password=v[2])
         elif kind == "direct":
             direct = {"mode": "auto"}
-            if v[0]: direct["bindIPv4"] = v[0]
-            if v[1]: direct["bindIPv6"] = v[1]
+            if v[0]:
+                if ipaddress.ip_address(v[0]).version != 4: raise ValueError("bindIPv4 requires an IPv4 address")
+                direct["bindIPv4"] = v[0]
+            if v[1]:
+                if ipaddress.ip_address(v[1]).version != 6: raise ValueError("bindIPv6 requires an IPv6 address")
+                direct["bindIPv6"] = v[1]
             if v[2]: direct["bindDevice"] = v[2]
             if v[2] and (v[0] or v[1]): raise ValueError("bindDevice is mutually exclusive with bindIPv4/bindIPv6")
             item = {"name": oid, "type": "direct", "direct": direct}
