@@ -52,6 +52,10 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port
 ```
 
 
+## v1.5.1 additions
+
+- Node identifiers support Chinese characters, English letters, digits, slash `/`, dot `.`, and hyphen `-` (up to 64 characters). Identifiers are stored using a SHA-256-derived internal directory/service key, so slashes and Unicode names cannot become unsafe filesystem paths. Existing v1.5.0 node directories remain discoverable by their stored identifier.
+
 ## v1.5.0 additions
 
 - Multi-node management from menu item **15**.
