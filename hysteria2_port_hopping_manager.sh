@@ -2,8 +2,8 @@
 # Hysteria 2 Port-Hopping Manager v1.4.4
 # Ubuntu 22.04/24.04. Dedicated service; does not modify S-UI/Xray.
 set -Eeuo pipefail
-VERSION="1.4.4"
-REPO_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh?cache=144fix2"
+VERSION="1.5.0"
+REPO_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh?cache=150multi"
 DOWNLOAD_TIMEOUT=30
 SERVICE="hysteria2-hop"
 BASE="/etc/hysteria2-hop"
@@ -16,6 +16,7 @@ QRS="$BASE/qr"
 BIN="/usr/local/bin/hysteria"
 UNIT="/etc/systemd/system/${SERVICE}.service"
 BACKUP="/root/hysteria2-hop-backups"
+MULTI="$BASE/nodes"
 SCRIPT_SOURCE="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
 MANAGER="/usr/local/sbin/hy2-manager"
 COMMAND="/usr/local/bin/hy2"
@@ -173,7 +174,7 @@ configure_firewall(){
   fi
 }
 make_client_artifacts(){
-  local domain="$1" port_range="$2" auth="$3" obfs="$4" obfs_pass="$5" label="$6" hop_interval="$7"
+  local domain="$1" port_range="$2" auth="$3" obfs="$4" obfs_pass="$5" label="$6" hop_interval="$7" artifact_base="${8:-$BASE}"
   local qauth qobfs qlabel base_port common_query ng_uri vn_uri sr_uri
   command -v qrencode >/dev/null 2>&1 || die "缺少 qrencode，无法生成二维码；请执行 apt-get install -y qrencode"
   command -v jq >/dev/null 2>&1 || die "缺少 jq，无法生成安全编码的节点链接；请执行 apt-get install -y jq"
@@ -221,8 +222,8 @@ make_client_artifacts(){
     printf 'OBFS_PASS=%q\\n' "$obfs_pass"
     printf 'LABEL=%q\\n' "$label"
     printf 'HOP_INTERVAL=%q\\n' "$hop_interval"
-  } > "$BASE/node.env"
-  chmod 600 "$BASE/node.env"
+  } > "$artifact_base/node.env"
+  chmod 600 "$artifact_base/node.env"
 
   qrencode -o "$QRS/v2rayng.png" -s 8 -m 2 "$ng_uri"
   qrencode -o "$QRS/v2rayn.png" -s 8 -m 2 "$vn_uri"
@@ -603,6 +604,148 @@ uninstall(){
   info "服务和核心已删除；配置备份位于 $BACKUP"
   warn "如需连配置、二维码、节点链接及 hy2 命令一起删除，请使用菜单 9「彻底清理」。"
 }
+node_range_available(){
+  local wanted="$1" cfg existing a b c d
+  check_range "$wanted"; a="$PSTART"; b="$PEND"
+  if [[ -f "$CONFIG" ]]; then
+    existing="$(awk -F'[:"]' '/^listen:/{gsub(/[^0-9-]/,"",$NF); print $NF; exit}' "$CONFIG")"
+    if [[ "$existing" =~ ^[0-9]+-[0-9]+$ ]]; then
+      c="$(cut -d- -f1 <<< "$existing")"; d="$(cut -d- -f2 <<< "$existing")"
+      (( b < c || a > d )) || die "端口范围与主节点 $existing 冲突"
+    fi
+  fi
+  [[ -d "$MULTI" ]] || return 0
+  while IFS= read -r cfg; do
+    existing="$(awk -F'[:"]' '/^listen:/{gsub(/[^0-9-]/,"",$NF); print $NF; exit}' "$cfg")"
+    if [[ "$existing" =~ ^[0-9]+-[0-9]+$ ]]; then
+      c="$(cut -d- -f1 <<< "$existing")"; d="$(cut -d- -f2 <<< "$existing")"
+      (( b < c || a > d )) || die "端口范围与已有节点 $cfg（$existing）冲突"
+    fi
+  done < <(find "$MULTI" -mindepth 2 -maxdepth 2 -type f -name config.yaml 2>/dev/null)
+}
+
+add_managed_node(){
+  need_root
+  [[ -x "$BIN" ]] || { install_deps; install_binary; }
+  mkdir -p "$MULTI"; chmod 700 "$MULTI"
+  local id node_dir domain tls_mode cert key email range hop_interval obfs_mode obfs_pass
+  local masq_mode masq_url page_text web_dir auth label old_service old_config old_unit pstart pend
+  echo
+  info "创建独立节点：每个节点使用独立配置、systemd 服务和客户端文件。"
+  id="$(ask '节点标识（小写字母、数字、短横线，例如 hk2）')"
+  [[ "$id" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "节点标识格式无效"
+  node_dir="$MULTI/$id"; [[ ! -e "$node_dir" ]] || die "节点 $id 已存在"
+  domain="$(ask '节点域名/SNI')"; check_domain "$domain"
+  echo "TLS 证书方式："; echo "1) 使用已有证书（推荐）"; echo "2) 自动申请 Let's Encrypt（HTTP-01）"
+  tls_mode="$(ask '请选择 [1/2]' '1')"
+  [[ "$tls_mode" == "1" || "$tls_mode" == "2" ]] || die "TLS 选项无效"
+  cert=""; key=""; email=""
+  if [[ "$tls_mode" == "1" ]]; then
+    cert="$(ask '证书 fullchain.pem 绝对路径')"; key="$(ask '私钥 privkey.pem 绝对路径')"
+    [[ -f "$cert" && -f "$key" && "$cert" == /* && "$key" == /* ]] || die "证书或私钥路径无效"
+  else
+    email="$(ask 'ACME 联系邮箱')"; [[ "$email" == *@*.* ]] || die "邮箱格式不正确"
+    warn "多个 HTTP-01 ACME 实例可能争用 TCP 80，建议优先使用已有证书。"
+  fi
+  range="$(ask '该节点 UDP 端口跳跃范围' '30000-40000')"
+  node_range_available "$range"; pstart="$PSTART"; pend="$PEND"
+  hop_interval="$(ask '客户端跳跃间隔（秒）' '30')"
+  [[ "$hop_interval" =~ ^[0-9]+$ ]] && (( hop_interval >= 5 && hop_interval <= 3600 )) || die "跳跃间隔必须为 5-3600 秒"
+  echo "Salamander 混淆："; echo "1) 关闭"; echo "2) 开启"
+  obfs_mode="$(ask '请选择 [1/2]' '1')"
+  [[ "$obfs_mode" == "1" || "$obfs_mode" == "2" ]] || die "混淆选项无效"
+  obfs_pass=""; [[ "$obfs_mode" != "2" ]] || obfs_pass="$(openssl rand -hex 24)"
+  echo "HTTP/3 伪装响应："; echo "1) 反向代理"; echo "2) 本地静态网页"; echo "3) 不配置"
+  masq_mode="$(ask '请选择 [1-3]' '1')"; masq_url=""; page_text=""; web_dir="$node_dir/www"
+  case "$masq_mode" in
+    1) masq_url="$(ask '伪装目标 HTTPS URL' 'https://www.example.com/')"; [[ "$masq_url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$ ]] || die "伪装 URL 格式不正确" ;;
+    2) page_text="$(ask '静态网页标题' 'Welcome')" ;;
+    3) ;;
+    *) die "伪装选项无效" ;;
+  esac
+  old_service="$SERVICE"; old_config="$CONFIG"; old_unit="$UNIT"
+  SERVICE="$old_service-$id"; CONFIG="$node_dir/config.yaml"; UNIT="/etc/systemd/system/$SERVICE.service"
+  mkdir -p "$node_dir"; chmod 700 "$node_dir"
+  setup_outbound > "$node_dir/outbound.yaml"
+  auth="$(openssl rand -hex 24)"; label="$(ask '客户端显示名称' "$id")"
+  {
+    printf 'listen: ":%s-%s"\n' "$pstart" "$pend"
+    if [[ "$tls_mode" == "1" ]]; then
+      printf 'tls:\n  cert: %s\n  key: %s\n  sniGuard: strict\n' "$(yaml_quote "$cert")" "$(yaml_quote "$key")"
+    else
+      printf 'acme:\n  domains:\n    - %s\n  email: %s\n' "$(yaml_quote "$domain")" "$(yaml_quote "$email")"
+    fi
+    printf 'auth:\n  type: password\n  password: %s\n' "$(yaml_quote "$auth")"
+    if [[ "$obfs_mode" == "2" ]]; then printf 'obfs:\n  type: salamander\n  salamander:\n    password: %s\n' "$(yaml_quote "$obfs_pass")"; fi
+    case "$masq_mode" in
+      1) printf 'masquerade:\n  type: proxy\n  proxy:\n    url: %s\n    rewriteHost: true\n' "$(yaml_quote "$masq_url")" ;;
+      2)
+        mkdir -p "$web_dir"
+        printf '<!doctype html><html><head><meta charset="utf-8"><title>%s</title></head><body><h1>%s</h1></body></html>\n' "$page_text" "$page_text" > "$web_dir/index.html"
+        printf 'masquerade:\n  type: file\n  file:\n    dir: %s\n' "$(yaml_quote "$web_dir")"
+        ;;
+      3) ;;
+    esac
+    cat "$node_dir/outbound.yaml"
+  } > "$CONFIG"
+  rm -f "$node_dir/outbound.yaml"; chmod 600 "$CONFIG"
+  CLIENT="$node_dir/client.yaml"; LINK="$node_dir/node-link.txt"; QR="$node_dir/node-qr.png"
+  LINKS="$node_dir/links"; QRS="$node_dir/qr"
+  make_client_artifacts "$domain" "$range" "$auth" "$([[ "$obfs_mode" == "2" ]] && echo yes || echo no)" "$obfs_pass" "$label" "$hop_interval" "$node_dir"
+  write_service
+  configure_firewall "$pstart" "$pend" "$([[ "$tls_mode" == "2" ]] && echo yes || echo no)"
+  systemctl restart "$SERVICE"; sleep 2
+  if ! systemctl is-active --quiet "$SERVICE"; then
+    journalctl -u "$SERVICE" -n 60 --no-pager || true
+    die "节点 $id 启动失败；配置保留在 $node_dir，可修复后执行 systemctl restart $SERVICE"
+  fi
+  info "节点 $id 已创建并运行。"
+  echo "服务名：$SERVICE"; echo "配置目录：$node_dir"; echo "链接目录：$LINKS/"; echo "二维码目录：$QRS/"
+  warn "请在云安全组放行 UDP $pstart-$pend；ACME HTTP-01 还需 TCP 80。"
+}
+
+managed_node_menu(){
+  need_root; mkdir -p "$MULTI"
+  echo "========== 多节点管理 =========="
+  echo "1) 新增节点（独立 SOCKS5 落地出口）"
+  echo "2) 查看所有节点状态"
+  echo "3) 修改指定节点的 SOCKS5 / HTTP 出站代理"
+  echo "4) 重启指定节点"
+  echo "5) 删除指定节点"
+  echo "0) 返回"
+  local choice id cfg node_dir old_service old_config old_unit
+  read -r -p "请选择 [0-5]: " choice
+  case "$choice" in
+    1) add_managed_node ;;
+    2)
+      echo "主节点：$(systemctl is-active "$SERVICE" 2>/dev/null || true)（$SERVICE）"
+      while IFS= read -r cfg; do
+        id="$(basename "$(dirname "$cfg")")"
+        echo "$id：$(systemctl is-active "$SERVICE-$id" 2>/dev/null || true)（$SERVICE-$id）"
+      done < <(find "$MULTI" -mindepth 2 -maxdepth 2 -type f -name config.yaml 2>/dev/null | sort)
+      ;;
+    3|4|5)
+      id="$(ask '输入节点标识')"; [[ "$id" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "节点标识格式无效"
+      node_dir="$MULTI/$id"; [[ -s "$node_dir/config.yaml" ]] || die "节点不存在：$id"
+      old_service="$SERVICE"; old_config="$CONFIG"; old_unit="$UNIT"
+      SERVICE="$old_service-$id"; CONFIG="$node_dir/config.yaml"; UNIT="/etc/systemd/system/$SERVICE.service"
+      case "$choice" in
+        3) change_outbound ;;
+        4) systemctl restart "$SERVICE"; systemctl --no-pager --full status "$SERVICE" || true ;;
+        5)
+          read -r -p "确认删除节点 $id？请输入 DELETE-$id: " confirm
+          [[ "$confirm" == "DELETE-$id" ]] || { info "已取消"; return; }
+          systemctl disable --now "$SERVICE" 2>/dev/null || true
+          rm -f "$UNIT"; systemctl daemon-reload; rm -rf "$node_dir"
+          info "节点 $id 已删除，其他节点不受影响。"
+          ;;
+      esac
+      ;;
+    0) return 0 ;;
+    *) warn "无效选项" ;;
+  esac
+}
+
 menu(){
   if [[ $EUID -eq 0 ]]; then
     install_shortcut >/dev/null 2>&1 || warn "未能安装 hy2 快捷命令；当前菜单仍可继续使用。"
@@ -624,8 +767,9 @@ menu(){
   echo "12) 检查并更新管理器（从 GitHub 获取最新版本）"
   echo "13) 查看 TLS / ACME 证书状态"
   echo "14) 开机自启动设置"
+  echo "15) 多节点管理（每个节点独立 SOCKS5 落地出口）"
   echo "0) 退出"
-  read -r -p "请选择 [0-14]: " choice
+  read -r -p "请选择 [0-15]: " choice
   case "$choice" in
     1) install_or_configure ;;
     2) update_core ;;
@@ -641,6 +785,7 @@ menu(){
     12) update_manager ;;
     13) certificate_status ;;
     14) autostart_settings ;;
+    15) managed_node_menu ;;
     0) exit 0 ;;
     *) die "无效选项" ;;
   esac
