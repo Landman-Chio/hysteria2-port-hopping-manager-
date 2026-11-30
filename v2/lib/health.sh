@@ -7,6 +7,13 @@ node_health(){
   if python3 "$V2_ROOT/lib/config.py" validate "$cfg"; then info "YAML：有效"; else warn "YAML：无效"; failed=1; fi
   listen="$(python3 "$V2_ROOT/lib/config.py" listen "$cfg" 2>/dev/null || true)"
   [[ -z "$listen" ]] || info "配置监听：$listen"
+  echo "出口连通性 / 实际出口 IP（通过 HTTPS 探测 api.ipify.org）："
+  if python3 "$V2_ROOT/lib/config.py" probe-outbounds "$cfg"; then
+    info "所有已配置出口探测成功"
+  else
+    warn "至少一个出口探测失败；检查出口地址、认证、上游 UDP/TCP 能力及 VPS 出网策略"
+    failed=1
+  fi
   echo "最近告警/错误日志："
   journalctl -u "$svc" -p warning..alert -n 30 --no-pager || true
   return "$failed"
