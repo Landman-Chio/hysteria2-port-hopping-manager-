@@ -149,6 +149,7 @@ After=network-online.target
 [Service]
 Type=simple
 User=root
+WorkingDirectory=/root
 ExecStart=$BIN server -c $CONFIG
 Restart=on-failure
 RestartSec=3
@@ -763,6 +764,9 @@ managed_node_menu(){
     0) return 0 ;;
     *) warn "无效选项" ;;
   esac
+  SERVICE="hysteria2-hop"
+  CONFIG="$BASE/config.yaml"
+  UNIT="/etc/systemd/system/${SERVICE}.service"
 }
 
 # -------------------- v1.6.0 全自动节点诊断与安全修复 --------------------
@@ -931,7 +935,7 @@ menu(){
   echo "15) 多节点管理（节点标识支持中文、/、.、-）"
   echo "16) 全自动节点诊断与安全修复"
   echo "0) 退出"
-  read -r -p "请选择 [0-15]: " choice
+  read -r -p "请选择 [0-16]: " choice
   case "$choice" in
     1) install_or_configure ;;
     2) update_core ;;
