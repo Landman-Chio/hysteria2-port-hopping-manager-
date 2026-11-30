@@ -60,6 +60,19 @@ class ConfigHelperTests(unittest.TestCase):
             self.assertEqual(yaml.safe_load(routes.read_text())[0]["outbound"], "hk")
             self.assertEqual(yaml.safe_load(cfg.read_text())["acl"]["rulesFile"], str(routes))
 
+    def test_acl_add_preserves_existing_inline_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.yaml"
+            routes = Path(tmp) / "routes.yaml"
+            cfg.write_text(yaml.safe_dump({
+                "outbounds": [{"name": "hk", "type": "socks5"}],
+                "acl": {"rules": [{"outbound": "reject", "match": 'suffix("blocked.example")'}]}
+            }))
+            run("route-add", cfg, routes, "hk", 'suffix("example.com")')
+            rules = yaml.safe_load(routes.read_text())
+            self.assertEqual(len(rules), 2)
+            self.assertEqual(rules[0]["outbound"], "reject")
+
     def test_outbound_probe_uses_private_curl_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "config.yaml"
