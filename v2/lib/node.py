@@ -20,7 +20,7 @@ def main():
         page = Path(web_dir); page.mkdir(parents=True, exist_ok=True)
         title = html.escape(masq_value)
         (page / "index.html").write_text(
-            f"<!doctype html><html><head><meta charset=\\"utf-8\\"><title>{title}</title></head><body><h1>{title}</h1></body></html>\\n",
+            f'<!doctype html><html><head><meta charset="utf-8"><title>{title}</title></head><body><h1>{title}</h1></body></html>\n',
             encoding="utf-8"
         )
         doc["masquerade"] = {"type": "file", "file": {"dir": str(page)}}
