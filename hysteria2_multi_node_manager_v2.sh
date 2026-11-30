@@ -26,9 +26,6 @@ install_manager(){
   local target="/usr/local/sbin/hy2-manager" legacy="/usr/local/sbin/hy2-manager-v1.5"
   local source_path="$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh"
   if [[ -f "$target" && ! "$target" -ef "$0" ]]; then cp -a "$target" "$target.bak.$(date +%Y%m%d-%H%M%S)"; fi
-  if [[ ! -f "$source_path" && ! -e "$legacy" ]]; then
-    curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$source_path"
-  fi
   if [[ ! -e "$legacy" ]]; then
     local legacy_tmp
     legacy_tmp="$(mktemp)"
@@ -186,7 +183,16 @@ update_core(){
 legacy_menu(){
   if [[ -x /usr/local/sbin/hy2-manager-v1.5 ]]; then /usr/local/sbin/hy2-manager-v1.5
   elif [[ -f "$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh" ]]; then bash "$SELF_DIR/hysteria2_port_hopping_manager_v1.5.0.sh"
-  else warn "未找到 v1.5.0 兼容入口"; fi
+  else
+    local legacy_tmp
+    legacy_tmp="$(mktemp)"
+    if curl -fL --retry 3 "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager_v1.5.0.sh" -o "$legacy_tmp"; then
+      bash "$legacy_tmp"
+    else
+      warn "无法下载 v1.5.0 兼容入口"
+    fi
+    rm -f "$legacy_tmp"
+  fi
 }
 menu(){
   need_root; ensure_layout
