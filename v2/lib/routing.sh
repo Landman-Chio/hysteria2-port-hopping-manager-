@@ -10,7 +10,11 @@ edit_routes(){
   [[ -n "$expr" && "$expr" != *$'\n'* ]] || die "表达式不能为空或换行"
   route="$(node_path "$node")/routes.yaml"
   backup="$(backup_node "$node")"
-  python3 "$V2_ROOT/lib/config.py" route-add "$(node_config "$node")" "$route" "$id" "$expr"
+  if ! python3 "$V2_ROOT/lib/config.py" route-add "$(node_config "$node")" "$route" "$id" "$expr"; then
+    cp -a "$backup/config.yaml" "$(node_config "$node")"
+    [[ ! -f "$backup/routes.yaml" ]] || cp -a "$backup/routes.yaml" "$route"
+    die "ACL 文件写入失败，已恢复原配置；备份：$backup"
+  fi
   if systemctl restart "$(node_service "$node")" && service_active "$node"; then
     info "路由规则已应用"
   else
