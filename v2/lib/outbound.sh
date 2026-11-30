@@ -50,7 +50,10 @@ assign_outbound(){
   valid_id "$id" || die "出口 ID 无效"
   f="$(outbound_file "$id")"; [[ -s "$f" ]] || die "出口不存在"
   backup="$(backup_node "$node")"
-  python3 "$V2_ROOT/lib/config.py" apply-outbound "$(node_config "$node")" "$f"
+  if ! python3 "$V2_ROOT/lib/config.py" apply-outbound "$(node_config "$node")" "$f"; then
+    cp -a "$backup/config.yaml" "$(node_config "$node")"
+    die "出口配置写入失败，已恢复原配置；备份：$backup"
+  fi
   if systemctl restart "$(node_service "$node")" && service_active "$node"; then
     info "节点 $node 已应用出口 $id"
   else
