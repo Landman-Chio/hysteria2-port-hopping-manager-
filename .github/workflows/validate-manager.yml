@@ -15,12 +15,16 @@ jobs:
         run: bash -n hysteria2_port_hopping_manager_v1.6.0.sh
       - name: Canonical manager syntax check
         run: bash -n hysteria2_port_hopping_manager.sh
+      - name: Diagnostics parser tests
+        run: bash tests/diagnostics-smoke.sh
       - name: Required diagnostics features
         run: |
           grep -q 'VERSION="1.6.0"' hysteria2_port_hopping_manager_v1.6.0.sh
-          grep -q 'VERSION="1.6.0"' hysteria2_port_hopping_manager.sh
+          grep -q 'VERSION="1.6.1"' hysteria2_port_hopping_manager.sh
           bash -n hysteria2_port_hopping_manager.sh
-          grep -q 'WorkingDirectory=/root' hysteria2_port_hopping_manager_v1.6.0.sh
-          grep -q 'diagnostics_menu' hysteria2_port_hopping_manager_v1.6.0.sh
-          grep -q 'rateLimited' hysteria2_port_hopping_manager_v1.6.0.sh
-          grep -q '16) 全自动节点诊断与安全修复' hysteria2_port_hopping_manager_v1.6.0.sh
+          grep -q 'diag_network_checks' hysteria2_port_hopping_manager.sh
+          grep -q 'diag_check_cert_pair' hysteria2_port_hopping_manager.sh
+          grep -q 'WorkingDirectory=/root' hysteria2_port_hopping_manager.sh
+          grep -q 'diagnostics_menu' hysteria2_port_hopping_manager.sh
+          grep -q 'rateLimited' hysteria2_port_hopping_manager.sh
+          grep -q '16) 全自动节点诊断与安全修复' hysteria2_port_hopping_manager.sh

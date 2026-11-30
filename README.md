@@ -1,6 +1,6 @@
 # Hysteria 2 Port-Hopping Manager
 
-**Version: v1.6.0
+**Version: v1.6.1
 **Platform:** Ubuntu 22.04 / 24.04 (Debian-based systems may work)
 
 A Bash-based interactive manager for deploying and maintaining a standalone Hysteria 2 port-hopping server. It is designed to coexist with S-UI/Xray and does not intentionally modify their configuration.
@@ -76,3 +76,14 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port
 - Added GitHub Actions checks for shell syntax and required diagnostic features.
 
 The diagnostic tool cannot independently verify a cloud-provider security group, remote client connectivity, UDP packet loss outside the VPS, or whether a third-party SOCKS5 provider supports UDP. Those cases are reported as external checks rather than guessed.
+
+
+## v1.6.1 deep diagnostics
+
+- Extend menu 16 diagnostics with A/AAAA DNS resolution, TCP 80 listener inspection for ACME HTTP-01, Nginx domain presence hints, SOCKS5 upstream TCP reachability, outbound type warnings, and UDP socket/firewall rule summaries.
+- For externally supplied TLS, check certificate hostname, expiration, and certificate/private-key public-key match.
+- Avoid assuming Hysteria ACME storage is always under `/root/acme`; its location depends on `acme.dir` and the service working directory.
+- Keep proxy usernames/passwords and full YAML out of the report.
+- Add Bash smoke tests for quoted/unquoted listen ranges and ACME/TLS domain extraction; run them in GitHub Actions.
+
+Limitations: a successful TCP connection to a SOCKS5 server does not validate its credentials or UDP ASSOCIATE support. Local firewall inspection cannot verify cloud security groups or end-to-end UDP reachability. Nginx configuration presence is only a hint; the HTTP-01 challenge path still needs an actual CA validation.
