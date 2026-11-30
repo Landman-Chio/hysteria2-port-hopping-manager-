@@ -50,7 +50,7 @@ def main():
         config = load(a[0]); outbound = load(a[1])
         current = config.get("outbounds", [])
         if not isinstance(current, list): raise ValueError("outbounds must be a list")
-        config["outbounds"] = [x for x in current if x.get("name") != outbound["name"]] + [outbound]
+        config["outbounds"] = [outbound] + [x for x in current if x.get("name") != outbound["name"]]
         save(a[0], config)
     elif cmd == "route-add":
         cfg, route_path, outbound, expr = a
