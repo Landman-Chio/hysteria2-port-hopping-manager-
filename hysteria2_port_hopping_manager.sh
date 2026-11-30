@@ -846,7 +846,7 @@ diag_network_checks(){
 }
 
 diag_one(){
-  local svc="$1" cfg active wd domain range first cert expiry epoch days ip logs
+  local svc="$1" cfg active wd domain range first cert expiry epoch days ip logs key
   cfg="$(diag_config_for "$svc")"
   active="$(systemctl is-active "$svc" 2>/dev/null || true)"
   wd="$(systemctl show "$svc" -p WorkingDirectory --value 2>/dev/null || true)"
@@ -856,7 +856,7 @@ diag_one(){
   echo "开机启动：$(systemctl is-enabled "$svc" 2>/dev/null || echo unknown)"
   echo "重启次数：$(systemctl show "$svc" -p NRestarts --value 2>/dev/null || echo unknown)"
   if [[ -z "$cfg" || ! -s "$cfg" ]]; then echo "[故障] 找不到节点配置：$cfg"; return; fi
-  domain="$(awk '/^acme:/{a=1;next} a && /^[^ ]/{a=0} a && /- /{sub(/.*- /,"");gsub(/"/,"");print;exit} /^tls:/{t=1;next} t && /^[^ ]/{t=0} t && /sni:/{sub(/.*sni: */,"");gsub(/"/,"");print;exit}' "$cfg")"
+  domain="$(diag_extract_domain "$cfg")"
   range="$(diag_extract_range "$cfg")"
   echo "配置：$cfg"
   echo "域名/SNI：\${domain:-未识别}；UDP 范围：\${range:-未识别}"
@@ -864,19 +864,13 @@ diag_one(){
     ip="$(getent ahostsv4 "$domain" 2>/dev/null | awk 'NR==1{print $1}')"
     echo "DNS A 解析：\${ip:-失败/无 IPv4 记录}"
     if grep -q '^acme:' "$cfg"; then
-      cert="$(find /root/acme/certificates -type f -name "$domain.crt" 2>/dev/null | head -n1)"
-      if [[ -n "$cert" ]] && openssl x509 -in "$cert" -noout -checkhost "$domain" >/dev/null 2>&1; then
-        expiry="$(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2-)"
-        epoch="$(date -d "$expiry" +%s 2>/dev/null || echo 0)"
-        days=$(( (epoch-$(date +%s))/86400 ))
-        echo "[正常] /root ACME 缓存证书匹配；到期：$expiry（约 $days 天）"
-      else
-        echo "[故障] /root/acme 中没有找到匹配的有效证书缓存"
-      fi
+      echo "[提示] ACME 证书由 Hysteria/certmagic 管理；缓存位置取决于 acme.dir 与服务工作目录。"
+      echo "       不再假定证书一定存放在 /root/acme；请结合服务日志和菜单 13 核对缓存状态。"
     else
-      cert="$(awk '/^[[:space:]]*cert:/{gsub(/"/,"",$2);print $2;exit}' "$cfg")"
-      if [[ -n "$cert" && -f "$cert" ]] && openssl x509 -in "$cert" -noout -checkhost "$domain" >/dev/null 2>&1; then echo "[正常] 外部证书文件存在且域名匹配"
-      else echo "[故障] 外部证书不存在、不可读或域名不匹配：$cert"; fi
+      cert="$(awk '/^[[:space:]]*cert:/{v=$0;sub(/^[^:]*:[[:space:]]*/,"",v);gsub(/["\047]/,"",v);print v;exit}' "$cfg")"
+      key="$(awk '/^[[:space:]]*key:/{v=$0;sub(/^[^:]*:[[:space:]]*/,"",v);gsub(/["\047]/,"",v);print v;exit}' "$cfg")"
+      if [[ -n "$cert" && -n "$key" ]]; then diag_check_cert_pair "$cert" "$key" "$domain"
+      else echo "[故障] 未能从 TLS 配置中识别证书/私钥路径"; fi
     fi
   fi
   if [[ -n "$range" ]]; then
@@ -966,12 +960,14 @@ diagnostics_menu(){
   echo "========== 全自动节点诊断与安全修复 =========="
   echo "1) 全面诊断（只读）"
   echo "2) 自动修复安全项目（systemd 工作目录/启动频率保护）"
+  echo "3) 重新生成诊断报告（便于分享）"
   echo "0) 返回"
   local choice
   read -r -p "请选择 [0-2]: " choice
   case "$choice" in
     1) diagnose_all ;;
     2) diagnose_all; repair_managed_services ;;
+    3) diagnose_all ;;
     0) return 0 ;;
     *) warn "无效选项" ;;
   esac
