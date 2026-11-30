@@ -2,7 +2,7 @@
 # Hysteria 2 Port-Hopping Manager v1.4.4
 # Ubuntu 22.04/24.04. Dedicated service; does not modify S-UI/Xray.
 set -Eeuo pipefail
-VERSION="1.6.0"
+VERSION="1.6.1"
 REPO_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh?cache=151unicode"
 DOWNLOAD_TIMEOUT=30
 SERVICE="hysteria2-hop"
@@ -780,6 +780,71 @@ diag_config_for(){
   key="$(printf '%s' "$svc" | sed "s/^\${SERVICE}-n//")"
   [[ -s "$MULTI/$key/config.yaml" ]] && printf '%s' "$MULTI/$key/config.yaml"
 }
+
+# v1.6.1 deep diagnostics; never print proxy credentials or full YAML.
+diag_extract_range(){
+  awk '/^[[:space:]]*listen:[[:space:]]*/ {v=$0;sub(/^[^:]*:[[:space:]]*/,"",v);gsub(/["\047[:space:]]/,"",v);if(match(v,/:?[0-9]+-[0-9]+$/)){x=substr(v,RSTART,RLENGTH);sub(/^:/,"",x);print x;exit}}' "$1"
+}
+diag_extract_domain(){
+  awk '/^acme:/{a=1;t=0;next} /^tls:/{t=1;a=0;next} /^[^ ]/{if($0!~/^acme:/ && $0!~/^tls:/){a=0;t=0}} a && /^[[:space:]]*-[[:space:]]*/{v=$0;sub(/^[[:space:]]*-[[:space:]]*/,"",v);gsub(/["\047]/,"",v);print v;exit} t && /^[[:space:]]*sni:[[:space:]]*/{v=$0;sub(/^[^:]*:[[:space:]]*/,"",v);gsub(/["\047]/,"",v);print v;exit}' "$1"
+}
+diag_check_cert_pair(){
+  local cert="$1" key="$2" domain="$3" cp kp expiry epoch days
+  [[ -r "$cert" ]] || { echo "[故障] 证书文件不可读：$cert"; return; }
+  [[ -r "$key" ]] || { echo "[故障] 私钥文件不可读：$key"; return; }
+  openssl x509 -in "$cert" -noout >/dev/null 2>&1 || { echo "[故障] 证书不是可识别的 X.509 文件"; return; }
+  openssl x509 -in "$cert" -noout -checkhost "$domain" >/dev/null 2>&1 && echo "[正常] 证书域名匹配" || echo "[故障] 证书域名不匹配"
+  cp="$(openssl x509 -in "$cert" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
+  kp="$(openssl pkey -in "$key" -pubout -outform DER 2>/dev/null | sha256sum | awk '{print $1}')"
+  [[ -n "$cp" && "$cp" == "$kp" ]] && echo "[正常] 证书与私钥匹配" || echo "[故障] 证书与私钥不匹配或私钥不可读"
+  expiry="$(openssl x509 -in "$cert" -noout -enddate 2>/dev/null | cut -d= -f2-)"
+  epoch="$(date -d "$expiry" +%s 2>/dev/null || echo 0)"
+  days=$(( (epoch-$(date +%s))/86400 ))
+  echo "证书到期：$expiry（剩余约 $days 天）"
+  (( days > 14 )) || echo "[警告] 证书已过期或将在 14 天内到期"
+}
+diag_network_checks(){
+  local cfg="$1" domain="$2" range="$3" logs="$4" mode addr host port owner nginx_dump dns4 dns6
+  dns4="$(getent ahostsv4 "$domain" 2>/dev/null | awk '!seen[$1]++{printf "%s ",$1}' | cut -c1-160)"
+  dns6="$(getent ahostsv6 "$domain" 2>/dev/null | awk '!seen[$1]++{printf "%s ",$1}' | cut -c1-160)"
+  echo "  [DNS] A：$( [[ -n "$dns4" ]] && echo "$dns4" || echo 无 IPv4 结果 )；AAAA：$( [[ -n "$dns6" ]] && echo "$dns6" || echo 无 IPv6 结果 )"
+  if grep -q '^acme:' "$cfg"; then
+    if ss -H -ltnp 2>/dev/null | grep -Eq '(:|\])80[[:space:]]'; then
+      owner="$(ss -H -ltnp 2>/dev/null | awk '$4 ~ /:80$/ {print $NF}' | head -n1)"
+      echo "  [ACME] TCP 80 有监听：$( [[ -n "$owner" ]] && echo "$owner" || echo 进程未知 )；仍需确认 HTTP-01 请求能到达 Hysteria"
+      if command -v nginx >/dev/null 2>&1; then
+        nginx_dump="$(nginx -T 2>&1 || true)"
+        if grep -Fq "$domain" <<<"$nginx_dump"; then echo "  [ACME] Nginx 配置包含该域名；检查其 80 端口 server 的 challenge location/反代目标"
+        elif [[ "$owner" == *nginx* ]]; then echo "  [警告] Nginx 占用 TCP 80，但配置中未检索到该域名的 server_name"; fi
+      fi
+    else echo "  [故障] 本机没有 TCP 80 监听；ACME HTTP-01 可能无法应答（同时检查云防火墙）"; fi
+    grep -Eqi 'rateLimited|too many failed authorizations|HTTP 429' <<<"$logs" && echo "  [ACME] CA 已限流：停止重复申请，按 retry-after 时间等待"
+  fi
+  mode="$(awk '/^outbounds:/{o=1;next} o && /type:/{gsub(/["\047]/,"",$2);print $2;exit}' "$cfg")"
+  case "$mode" in
+    socks5)
+      addr="$(awk '/^[[:space:]]*addr:/{v=$0;sub(/.*addr:[[:space:]]*/,"",v);gsub(/["\047]/,"",v);print v;exit}' "$cfg")"
+      echo "  [出口] SOCKS5：$( [[ -n "$addr" ]] && echo "$addr" || echo 地址未识别 )（凭据已隐藏）"
+      host="$(sed -E 's/^\[([^]]+)\]:([0-9]+)$/\1/;t; s/:([0-9]+)$//' <<<"$addr")"
+      port="$(sed -nE 's/^.*:([0-9]+)$/\1/p' <<<"$addr")"
+      if [[ -n "$host" && -n "$port" ]] && timeout 4 bash -c ":</dev/tcp/$host/$port" 2>/dev/null; then
+        echo "  [正常] SOCKS5 上游 TCP 端口可连接（不代表认证成功或支持 UDP）"
+      else echo "  [故障] SOCKS5 上游 TCP 连接失败；检查地址、端口、路由和供应商 ACL"; fi
+      ;;
+    http) echo "  [出口] HTTP/HTTPS 代理仅支持 TCP；不能作为 Hysteria UDP 转发出口" ;;
+    direct) echo "  [出口] direct 直连" ;;
+    *) echo "  [出口] 无法识别出站类型；请人工核对配置（不会显示配置正文）" ;;
+  esac
+  if [[ -n "$range" ]]; then
+    echo "  [端口] UDP 监听（范围内最多显示 8 条）："
+    ss -H -lunp 2>/dev/null | awk -v lo="$(cut -d- -f1 <<<"$range")" -v hi="$(cut -d- -f2 <<<"$range")" '{if(match($0,/[0-9]+$/)){p=substr($0,RSTART,RLENGTH)+0;if(p>=lo && p<=hi)print "    "$0}}' | head -n 8
+    if command -v nft >/dev/null 2>&1; then
+      nft list ruleset 2>/dev/null | grep -Eq "$range|$(cut -d- -f1 <<<"$range")" && echo "  [防火墙] nftables 有可能相关的规则（需核对方向/协议/链）" || echo "  [防火墙] 未发现明显 nftables 端口文本匹配；不能据此断定放行"
+    fi
+    if command -v iptables >/dev/null 2>&1 && iptables -S 2>/dev/null | grep -Eq "$range|$(cut -d- -f1 <<<"$range")"; then echo "  [防火墙] iptables 有可能相关的规则（需人工核对）"; fi
+  fi
+}
+
 diag_one(){
   local svc="$1" cfg active wd domain range first cert expiry epoch days ip logs
   cfg="$(diag_config_for "$svc")"
@@ -792,7 +857,7 @@ diag_one(){
   echo "重启次数：$(systemctl show "$svc" -p NRestarts --value 2>/dev/null || echo unknown)"
   if [[ -z "$cfg" || ! -s "$cfg" ]]; then echo "[故障] 找不到节点配置：$cfg"; return; fi
   domain="$(awk '/^acme:/{a=1;next} a && /^[^ ]/{a=0} a && /- /{sub(/.*- /,"");gsub(/"/,"");print;exit} /^tls:/{t=1;next} t && /^[^ ]/{t=0} t && /sni:/{sub(/.*sni: */,"");gsub(/"/,"");print;exit}' "$cfg")"
-  range="$(sed -n 's/^listen: ":\([0-9][0-9]*-[0-9][0-9]*\)".*/\1/p' "$cfg" | head -n1)"
+  range="$(diag_extract_range "$cfg")"
   echo "配置：$cfg"
   echo "域名/SNI：\${domain:-未识别}；UDP 范围：\${range:-未识别}"
   if [[ -n "$domain" ]]; then
@@ -823,6 +888,7 @@ diag_one(){
     else echo "[提示] UFW 未启用/未安装；云厂商安全组无法从 VPS 内部验证"; fi
   fi
   logs="$(journalctl -u "$svc" -n 100 --no-pager 2>/dev/null || true)"
+  if [[ -n "$domain" ]]; then diag_network_checks "$cfg" "$domain" "$range" "$logs"; fi
   if grep -Eqi 'rateLimited|too many failed authorizations|HTTP 429' <<<"$logs"; then
     echo "[故障] 检测到 Let's Encrypt HTTP 429 限流；不要连续重启/重复申请"
     grep -Ei 'rateLimited|retry after' <<<"$logs" | tail -n 2 | sed 's/^/  /'
@@ -957,4 +1023,6 @@ menu(){
     *) die "无效选项" ;;
   esac
 }
-menu
+if [[ "${HY2_MANAGER_TEST:-0}" != "1" ]]; then
+  menu
+fi
