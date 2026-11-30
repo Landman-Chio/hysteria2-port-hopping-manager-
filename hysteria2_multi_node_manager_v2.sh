@@ -128,7 +128,11 @@ new_node(){
     obfs_query="&obfs=salamander&obfs-password=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$obfs_pass")"
   fi
   uri="hysteria2://$auth@$domain:$start/?mport=$start-$end&sni=$domain&insecure=0$obfs_query#$id"
-  printf '%s\n' "$uri" > "$dir/links/v2rayng.txt"; chmod 0600 "$dir/links/v2rayng.txt"
+  sr_uri="hysteria2://$auth@$domain:$start-$end/?sni=$domain&insecure=0$obfs_query#$id"
+  printf '%s\n' "$uri" > "$dir/links/v2rayng.txt"
+  printf '%s\n' "$uri" > "$dir/links/v2rayn.txt"
+  printf '%s\n' "$sr_uri" > "$dir/links/shadowrocket.txt"
+  chmod 0600 "$dir/links/"*.txt
   {
     printf 'server: "%s:%s-%s"\n' "$domain" "$start" "$end"
     printf 'auth: "%s"\n' "$auth"
@@ -138,7 +142,12 @@ new_node(){
     printf 'socks5:\n  listen: 127.0.0.1:1080\n'
   } > "$dir/client.yaml"
   chmod 0600 "$dir/client.yaml"
-  if command -v qrencode >/dev/null 2>&1; then qrencode -o "$dir/qr/v2rayng.png" -s 8 -m 2 "$uri"; chmod 0600 "$dir/qr/v2rayng.png"; fi
+  if command -v qrencode >/dev/null 2>&1; then
+    qrencode -o "$dir/qr/v2rayng.png" -s 8 -m 2 "$uri"
+    qrencode -o "$dir/qr/v2rayn.png" -s 8 -m 2 "$uri"
+    qrencode -o "$dir/qr/shadowrocket.png" -s 8 -m 2 "$sr_uri"
+    chmod 0600 "$dir/qr/"*.png
+  fi
   info "节点 $id 已创建并启动；分享链接：$dir/links/v2rayng.txt"
   warn "请在云安全组放行 UDP $start-$end。"
 }
