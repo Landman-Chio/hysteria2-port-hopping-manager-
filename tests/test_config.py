@@ -94,11 +94,13 @@ echo 198.51.100.8
             profile.write_text(yaml.safe_dump({"name": "default", "type": "direct", "direct": {"mode": "auto"}}))
             subprocess.run([sys.executable, str(NODE_BUILDER), str(cfg), "hy.example.com",
                             "30000", "30100", "/tmp/fullchain.pem", "/tmp/privkey.pem",
-                            "a" * 48, str(profile)], check=True)
+                            "a" * 48, str(profile), "obfs-secret", "string", "hello", str(Path(tmp) / "www")], check=True)
             doc = yaml.safe_load(cfg.read_text())
             self.assertEqual(doc["listen"], ":30000-30100")
             self.assertEqual(doc["tls"]["cert"], "/tmp/fullchain.pem")
             self.assertEqual(doc["auth"]["password"], "a" * 48)
+            self.assertEqual(doc["obfs"]["salamander"]["password"], "obfs-secret")
+            self.assertEqual(doc["masquerade"]["string"]["content"], "hello")
 
 if __name__ == "__main__":
     unittest.main()
