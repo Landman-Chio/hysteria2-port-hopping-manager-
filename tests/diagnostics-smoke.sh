@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
 ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
 HY2_MANAGER_TEST=1 source "$ROOT/hysteria2_port_hopping_manager.sh"
 tmp="$(mktemp -d)"
