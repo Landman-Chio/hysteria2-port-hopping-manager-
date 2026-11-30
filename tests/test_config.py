@@ -23,6 +23,15 @@ class ConfigHelperTests(unittest.TestCase):
         self.assertEqual(doc["socks5"]["username"], "alice")
         self.assertEqual(doc["socks5"]["password"], "secret")
 
+    def test_socks5_bracketed_ipv6(self):
+        doc = yaml.safe_load(run("outbound-write", "v6proxy", "socks5", "[2001:db8::1]:1080", "", "").stdout)
+        self.assertEqual(doc["socks5"]["addr"], "[2001:db8::1]:1080")
+
+    def test_invalid_direct_address_rejected(self):
+        result = subprocess.run([sys.executable, str(HELPER), "outbound-write", "bad", "direct",
+                                 "2001:db8::1", "", ""], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+
     def test_bind_device_conflict_rejected(self):
         result = subprocess.run([sys.executable, str(HELPER), "outbound-write", "bad", "direct",
                                  "203.0.113.10", "", "eth0"], text=True, capture_output=True)
