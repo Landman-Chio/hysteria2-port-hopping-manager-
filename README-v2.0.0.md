@@ -18,7 +18,7 @@
 |---|---|
 | v1.5.0 node discovery / non-destructive registration | Implemented |
 | Per-node systemd status, restart, log inspection | Implemented |
-| New independent node with TLS certificate and UDP hop range | Implemented |
+| New independent node with TLS certificate and UDP hop range | Implemented |\n| Per-node Salamander, masquerade, client YAML, three share links and QR codes | Implemented |
 | SOCKS5 / HTTP / direct outbound profile generation | Implemented |
 | Direct \`bindIPv4\`, \`bindIPv6\`, \`bindDevice\` | Implemented; source IP must already exist on the VPS |
 | Per-node outbound assignment | Implemented |
@@ -26,7 +26,7 @@
 | YAML validation and config backup/rollback on restart failure | Implemented |
 | Unit tests and CI syntax checks | Added |
 | Active external UDP handshake test | Not yet implemented |
-| Automated SOCKS5 credential / actual egress-IP verification | Not yet implemented |
+| Outbound reachability and observed egress-IP probe | Implemented via HTTPS probe; not a UDP handshake test |\n| Automated SOCKS5 credential verification | Included in HTTPS egress probe; UDP ASSOCIATE is not tested |
 | Automatic certificate renewal management for newly created nodes | Use the v1.5 compatibility workflow for ACME/certificate setup |
 | Complete firewall-rule ownership and cleanup | Not yet implemented; review UFW/cloud firewall rules manually |
 
