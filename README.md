@@ -36,7 +36,7 @@ bash /root/hysteria2_port_hopping_manager.sh
 
 After installation, run `hy2` to open the manager. Menu item **12** checks GitHub for the latest manager version, validates the downloaded script with `bash -n`, backs up the current manager, and updates it. A manager update does not rebuild the Hysteria service configuration or node.
 
-Versioned release file: [hysteria2_port_hopping_manager_v1.4.3.sh](hysteria2_port_hopping_manager_v1.4.3.sh)
+Versioned release file: [hysteria2_port_hopping_manager_v1.5.0.sh](hysteria2_port_hopping_manager_v1.5.0.sh)
 
 
 ## v1.4.4 additions
@@ -50,3 +50,13 @@ Run the stable manager from the public repository:
 ```bash
 bash <(curl -fsSL "https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh")
 ```
+
+
+## v1.5.0 additions
+
+- Multi-node management from menu item **15**.
+- Each additional node has its own systemd service, configuration directory, UDP port-hopping range, authentication credentials, client links, QR codes, and outbound proxy.
+- Set a separate SOCKS5/SOCKS5H (or HTTP/HTTPS) outbound when creating each node; change one node's outbound without changing other nodes.
+- List, restart, and delete additional nodes independently.
+- Use non-overlapping UDP port ranges for nodes on the same VPS. Open each range in the cloud firewall/security group.
+- For multiple nodes, existing certificates are recommended. Multiple HTTP-01 ACME instances may compete for TCP port 80.
