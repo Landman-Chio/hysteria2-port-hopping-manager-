@@ -84,7 +84,7 @@ echo 198.51.100.8
             result = subprocess.run([sys.executable, str(HELPER), "probe-outbounds", str(cfg)],
                                     env=env, text=True, capture_output=True, check=True)
             self.assertIn("egress=198.51.100.8", result.stdout)
-            self.assertIn("proxy-user = \\"user:p@ss\\"", Path(env["CURL_CONFIG_LOG"]).read_text())
+            self.assertIn("proxy-user = \"user:p@ss\"", Path(env["CURL_CONFIG_LOG"]).read_text())
             self.assertNotIn("p@ss", Path(env["CURL_ARGS_LOG"]).read_text())
 
     def test_node_builder_creates_hop_listener(self):
