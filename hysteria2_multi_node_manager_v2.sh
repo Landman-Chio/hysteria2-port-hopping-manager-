@@ -67,7 +67,7 @@ EOF
 new_node(){
   need_root; ensure_layout
   [[ -x "$HY_BIN" ]] || die "未安装 Hysteria 核心；请先通过旧版菜单安装"
-  local id domain cert key range start end auth outid outtmp dir svc uri
+  local id domain cert key range start end auth outid outtmp dir svc uri obfs_mode obfs_pass masq_mode masq_value web_dir obfs_query
   read -r -p "节点 ID（如 hk2）: " id
   valid_id "$id" || die "节点 ID 格式无效"
   dir="$(node_path "$id")"; [[ ! -e "$dir" ]] || die "节点已存在"
@@ -89,6 +89,21 @@ new_node(){
       (( end < os || start > oe )) || die "端口范围与节点 $other 冲突：$other_range"
     fi
   done < <(list_nodes)
+  echo "Salamander 混淆：1) 关闭 2) 开启"
+  read -r -p "选择 [1-2]: " obfs_mode
+  obfs_pass=""
+  if [[ "$obfs_mode" == 2 ]]; then obfs_pass="$(openssl rand -hex 24)"; elif [[ "$obfs_mode" != 1 ]]; then die "混淆选项无效"; fi
+  echo "伪装响应：1) HTTPS 反向代理 2) 本地静态网页 3) 自定义文本 4) 不配置"
+  read -r -p "选择 [1-4]: " masq_mode
+  masq_value=""
+  case "$masq_mode" in
+    1) read -r -p "伪装目标 HTTPS URL: " masq_value; [[ "$masq_value" =~ ^https://[^[:space:]]+$ ]] || die "伪装 URL 无效" ;;
+    2) read -r -p "静态网页标题: " masq_value ;;
+    3) read -r -p "伪装返回文本: " masq_value ;;
+    4) ;;
+    *) die "伪装选项无效" ;;
+  esac
+  web_dir="$dir/www"
   read -r -p "出口配置 ID（留空使用本机默认直连）: " outid
   outtmp="$(mktemp)"
   if [[ -n "$outid" ]]; then
@@ -100,7 +115,7 @@ new_node(){
   fi
   auth="$(openssl rand -hex 24)"
   mkdir -p "$dir"; chmod 0700 "$dir"
-  python3 "$V2_ROOT/lib/node.py" "$(node_config "$id")" "$domain" "$start" "$end" "$cert" "$key" "$auth" "$outtmp"
+  python3 "$V2_ROOT/lib/node.py" "$(node_config "$id")" "$domain" "$start" "$end" "$cert" "$key" "$auth" "$outtmp" "$obfs_pass" "$([[ "$masq_mode" == 1 ]] && echo proxy || ([[ "$masq_mode" == 2 ]] && echo file || ([[ "$masq_mode" == 3 ]] && echo string || echo none)))" "$masq_value" "$web_dir"
   rm -f "$outtmp"
   printf 'NODE_ID=%q\nDOMAIN=%q\nPORT_RANGE=%q\n' "$id" "$domain" "$range" > "$dir/node.env"; chmod 0600 "$dir/node.env"
   write_unit "$id"; svc="$(node_service "$id")"
@@ -108,8 +123,21 @@ new_node(){
   systemctl restart "$svc"; sleep 2
   if ! service_active "$id"; then journalctl -u "$svc" -n 60 --no-pager || true; die "节点启动失败；配置保留在 $dir"; fi
   mkdir -p "$dir/links" "$dir/qr"
-  uri="hysteria2://$auth@$domain:$start/?mport=$start-$end&sni=$domain&insecure=0#$id"
+  obfs_query=""
+  if [[ -n "$obfs_pass" ]]; then
+    obfs_query="&obfs=salamander&obfs-password=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$obfs_pass")"
+  fi
+  uri="hysteria2://$auth@$domain:$start/?mport=$start-$end&sni=$domain&insecure=0$obfs_query#$id"
   printf '%s\n' "$uri" > "$dir/links/v2rayng.txt"; chmod 0600 "$dir/links/v2rayng.txt"
+  {
+    printf 'server: "%s:%s-%s"\n' "$domain" "$start" "$end"
+    printf 'auth: "%s"\n' "$auth"
+    printf 'tls:\n  sni: "%s"\n  insecure: false\n' "$domain"
+    if [[ -n "$obfs_pass" ]]; then printf 'obfs:\n  type: salamander\n  salamander:\n    password: "%s"\n' "$obfs_pass"; fi
+    printf 'transport:\n  udp:\n    hopInterval: 30s\n'
+    printf 'socks5:\n  listen: 127.0.0.1:1080\n'
+  } > "$dir/client.yaml"
+  chmod 0600 "$dir/client.yaml"
   if command -v qrencode >/dev/null 2>&1; then qrencode -o "$dir/qr/v2rayng.png" -s 8 -m 2 "$uri"; chmod 0600 "$dir/qr/v2rayng.png"; fi
   info "节点 $id 已创建并启动；分享链接：$dir/links/v2rayng.txt"
   warn "请在云安全组放行 UDP $start-$end。"
