@@ -97,7 +97,7 @@ def main():
     elif cmd == "probe-outbounds":
         config = load(a[0])
         failed = False
-        for item in config.get("outbounds", []):
+        for item in (config.get("outbounds") or [{"name": "direct-default", "type": "direct"}]):
             try:
                 print(f"{item.get('name', 'unnamed')}: OK egress={probe_outbound(item)}")
             except Exception as exc:
