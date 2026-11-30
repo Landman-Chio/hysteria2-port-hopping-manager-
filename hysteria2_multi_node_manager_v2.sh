@@ -195,6 +195,7 @@ backup_all(){
 }
 update_core(){
   need_root
+  [[ -x "$HY_BIN" ]] || die "未找到 Hysteria 核心：$HY_BIN；请先通过 v1.5.0 兼容菜单安装"
   local arch asset tmp id svc old
   case "$(uname -m)" in x86_64|amd64) asset=hysteria-linux-amd64 ;; aarch64|arm64) asset=hysteria-linux-arm64 ;; *) die "不支持的 CPU 架构" ;; esac
   tmp="$(mktemp)"
