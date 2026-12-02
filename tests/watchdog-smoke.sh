@@ -15,7 +15,7 @@ cat > "$tmp/bin/systemctl" <<'MOCK'
 #!/usr/bin/env bash
 case "$*" in
   *list-unit-files*) echo 'hysteria2-hop.service enabled' ;;
-  cat) echo 'ExecStart=/usr/local/bin/hysteria server -c /etc/hysteria2-hop/config.yaml' ;;
+  *cat*) echo 'ExecStart=/usr/local/bin/hysteria server -c /etc/hysteria2-hop/config.yaml' ;;
   is-active) [[ "${MOCK_ACTIVE:-inactive}" == active ]] ;;
   restart) echo "$2" >> "$MOCK_RESTARTS" ;;
   *) exit 0 ;;
