@@ -4,6 +4,7 @@ BASE="${HY2_TEST_BASE:-/etc/hysteria2-hop}"
 ENV_FILE=$BASE/monitor.env
 STATE_DIR="${HY2_TEST_STATE_DIR:-/var/lib/hy2-watchdog}"
 LOCK_FILE="${HY2_TEST_LOCK_FILE:-/run/lock/hy2-watchdog.lock}"
+UNIT_DIR="${HY2_TEST_UNIT_DIR:-/etc/systemd/system}"
 LOG_TAG=hy2-watchdog
 [[ -r $ENV_FILE ]] || { logger -t "$LOG_TAG" 'monitor.env missing'; exit 1; }
 set -a
@@ -24,7 +25,7 @@ notify_telegram() {
 managed_services() {
   local svc
   for svc in $(systemctl list-unit-files --type=service --no-legend 'hysteria2-hop*.service' 2>/dev/null | awk '{print $1}' | sed 's/\.service$//' | sort -u); do
-    [[ -f /etc/systemd/system/$svc.service ]] || continue
+    [[ -f $UNIT_DIR/$svc.service ]] || continue
     systemctl cat "$svc" 2>/dev/null | grep -Fq '/usr/local/bin/hysteria server -c /etc/hysteria2-hop/' || continue
     printf '%s\n' "$svc"
   done
