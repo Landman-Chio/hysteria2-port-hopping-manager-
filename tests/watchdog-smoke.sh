@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin" "$tmp/etc" "$tmp/state"
+cat > "$tmp/etc/monitor.env" <<'EOF'
+TELEGRAM_BOT_TOKEN=123456:abcdefghijklmnopqrstuvwxyzABCDE
+TELEGRAM_CHAT_ID=123456789
+RESTART_INTERVAL_HOURS=24
+EOF
+chmod 600 "$tmp/etc/monitor.env"
+cat > "$tmp/bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+case "$1" in
+  list-unit-files) echo 'hysteria2-hop.service enabled' ;;
+  cat) echo 'ExecStart=/usr/local/bin/hysteria server -c /etc/hysteria2-hop/config.yaml' ;;
+  is-active) [[ "${MOCK_ACTIVE:-inactive}" == active ]] ;;
+  restart) echo "$2" >> "$MOCK_RESTARTS" ;;
+  *) exit 0 ;;
+esac
+MOCK
+cat > "$tmp/bin/journalctl" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "${MOCK_LOGS:-}"
+MOCK
+cat > "$tmp/bin/curl" <<'MOCK'
+#!/usr/bin/env bash
+echo sent >> "$MOCK_NOTIFICATIONS"
+printf '{"ok":true}\n'
+MOCK
+chmod +x "$tmp/bin/"*
+touch "$tmp/etc/config.yaml"
+export PATH="$tmp/bin:$PATH"
+export MOCK_RESTARTS="$tmp/restarts" MOCK_NOTIFICATIONS="$tmp/notifications"
+export HY2_TEST_BASE="$tmp/etc" HY2_TEST_STATE_DIR="$tmp/state" HY2_TEST_LOCK_FILE="$tmp/lock"
+export TELEGRAM_BOT_TOKEN=unused TELEGRAM_CHAT_ID=unused
+helper="$ROOT/hy2-watchdog.sh"
+bash -n "$helper"
+
+# First failed health check sends one alert; repeated checks are deduplicated.
+MOCK_ACTIVE=inactive bash "$helper" health
+[[ "$(cat "$tmp/state/hysteria2-hop.state")" == fault ]]
+MOCK_ACTIVE=inactive bash "$helper" health
+[[ "$(wc -l < "$MOCK_NOTIFICATIONS")" -eq 1 ]]
+
+# Recovery sends one recovery notification.
+MOCK_ACTIVE=active bash "$helper" health
+[[ "$(cat "$tmp/state/hysteria2-hop.state")" == ok ]]
+[[ "$(wc -l < "$MOCK_NOTIFICATIONS")" -eq 2 ]]
+
+# ACME HTTP 429 suppresses scheduled restart.
+MOCK_LOGS='authorization failed: HTTP 429 rateLimited' bash "$helper" restart
+[[ ! -s "$MOCK_RESTARTS" ]]
+
+# Healthy node is restarted by the scheduled worker.
+MOCK_LOGS='' bash "$helper" restart
+[[ "$(cat "$MOCK_RESTARTS")" == hysteria2-hop ]]
+echo 'PASS: watchdog alert deduplication, recovery, ACME rate-limit guard, scheduled restart'
