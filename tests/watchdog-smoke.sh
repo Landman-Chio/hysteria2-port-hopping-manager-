@@ -23,7 +23,8 @@ esac
 MOCK
 cat > "$tmp/bin/journalctl" <<'MOCK'
 #!/usr/bin/env bash
-printf '%s\n' "${MOCK_LOGS:-}"
+printf '%s\\n' "$*" >> "$MOCK_JOURNAL_ARGS"
+printf '%s\\n' "${MOCK_LOGS:-}"
 MOCK
 cat > "$tmp/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
