@@ -44,11 +44,6 @@ fault_for() {
   cfg="$(config_for "$svc")" || { printf '无法识别节点配置路径'; return; }
   [[ -s "$cfg" ]] || { printf '节点配置文件不存在或为空'; return; }
   systemctl is-active --quiet "$svc" || { printf 'systemd 服务未处于 active 状态'; return; }
-  logs="$(journalctl -u "$svc" -n 30 --no-pager 2>/dev/null || true)"
-  if grep -Eqi 'rateLimited|too many failed authorizations|HTTP 429' <<< "$logs"; then
-    printf '检测到 ACME HTTP 429 限流；为避免继续触发限流，请检查证书状态'
-    return
-  fi
   return 0
 }
 
@@ -83,7 +78,7 @@ scheduled_restart() {
   local svc logs
   while IFS= read -r svc; do
     [[ -n "$svc" ]] || continue
-    logs="$(journalctl -u "$svc" -n 100 --no-pager 2>/dev/null || true)"
+    logs="$(journalctl -u "$svc" --since '2 hours ago' -n 100 --no-pager 2>/dev/null || true)"
     if grep -Eqi 'rateLimited|too many failed authorizations|HTTP 429' <<< "$logs"; then
       logger -t "$LOG_TAG" "$svc restart skipped: ACME HTTP 429/rate limit detected"
       notify_telegram "⏭️ 定时重启已跳过\n服务：$svc\n原因：检测到 ACME HTTP 429 限流，避免反复申请证书\n时间：$(date -Is)" || true
