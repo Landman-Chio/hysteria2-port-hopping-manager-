@@ -31,7 +31,7 @@ echo sent >> "$MOCK_NOTIFICATIONS"
 printf '{"ok":true}\n'
 MOCK
 chmod +x "$tmp/bin/"*
-touch "$tmp/etc/config.yaml"
+printf 'listen: ":12345-23456"\n' > "$tmp/etc/config.yaml"
 export PATH="$tmp/bin:$PATH"
 export MOCK_RESTARTS="$tmp/restarts" MOCK_NOTIFICATIONS="$tmp/notifications"
 export HY2_TEST_BASE="$tmp/etc" HY2_TEST_STATE_DIR="$tmp/state" HY2_TEST_LOCK_FILE="$tmp/lock" HY2_TEST_UNIT_DIR="$tmp/units"
