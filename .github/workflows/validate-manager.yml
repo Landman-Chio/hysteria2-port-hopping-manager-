@@ -4,6 +4,7 @@ on:
     branches:
       - main
       - feature/v1.7.0-socks5-probe-retest
+      - feature/v1.8.0-scheduled-restart-alerts
   pull_request:
   workflow_dispatch:
 jobs:
@@ -17,10 +18,14 @@ jobs:
         run: bash -n hysteria2_port_hopping_manager.sh
       - name: Diagnostics parser tests
         run: bash tests/diagnostics-smoke.sh
+      - name: Watchdog and scheduled restart tests
+        run: bash tests/watchdog-smoke.sh
+      - name: Watchdog syntax check
+        run: bash -n hy2-watchdog.sh
       - name: Required diagnostics features
         run: |
           grep -q 'VERSION="1.6.0"' hysteria2_port_hopping_manager_v1.6.0.sh
-          grep -q 'VERSION="1.7.0"' hysteria2_port_hopping_manager.sh
+          grep -q 'VERSION="1.8.0"' hysteria2_port_hopping_manager.sh
           grep -q 'diag_socks5_probe' hysteria2_port_hopping_manager.sh
           grep -q 'UDP ASSOCIATE' hysteria2_port_hopping_manager.sh
           bash -n hysteria2_port_hopping_manager.sh
@@ -30,3 +35,9 @@ jobs:
           grep -q 'diagnostics_menu' hysteria2_port_hopping_manager.sh
           grep -q 'rateLimited' hysteria2_port_hopping_manager.sh
           grep -q '16) 全自动节点诊断与安全修复' hysteria2_port_hopping_manager.sh
+
+          grep -q 'monitoring_menu' hysteria2_port_hopping_manager.sh
+          grep -q 'hy2-scheduled-restart.timer' hysteria2_port_hopping_manager.sh
+          grep -q 'TELEGRAM_BOT_TOKEN' hy2-watchdog.sh
+          grep -q 'HTTP 429' hy2-watchdog.sh
+          grep -q 'health_check' hy2-watchdog.sh
