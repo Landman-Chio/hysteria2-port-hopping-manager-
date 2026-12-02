@@ -1,6 +1,6 @@
 # Hysteria 2 Port-Hopping Manager
 
-**Version: v1.7.0
+**Version: v1.8.0
 **Platform:** Ubuntu 22.04 / 24.04 (Debian-based systems may work)
 
 A Bash-based interactive manager for deploying and maintaining a standalone Hysteria 2 port-hopping server. It is designed to coexist with S-UI/Xray and does not intentionally modify their configuration.
@@ -97,3 +97,17 @@ Limitations: a successful TCP connection to a SOCKS5 server does not validate it
 - Add a local mock SOCKS5 server test to CI.
 
 Limit: this does not send a real UDP datagram through the relay. A remote endpoint/client probe is still needed to confirm actual UDP forwarding.
+
+## v1.8.0 Telegram alerts and scheduled restarts
+
+- Add menu item **17** to configure Telegram Bot notifications and automatic node maintenance.
+- Health watchdog checks all manager-owned Hysteria2 systemd services once per minute. It sends a Telegram alert when a node enters a failed state, deduplicates repeated alerts while the same fault persists, and sends a recovery message when the node returns to healthy status.
+- Configure scheduled restarts for **all** manager-owned nodes. Default interval is **24 hours**; custom intervals from 6 to 720 hours are supported. The first scheduled restart occurs after the full configured interval.
+- Scheduled restart and health monitoring use separate systemd timers. The watchdog does not restart nodes automatically.
+- A node with recent ACME HTTP 429 / rate-limit evidence is skipped by the scheduled restart worker to avoid worsening certificate issuance limits.
+- Telegram Bot Token and Chat ID are stored in `/etc/hysteria2-hop/monitor.env` with mode `0600`; notification messages do not include node passwords, proxy credentials, or full YAML configuration.
+- Monitor state is stored under `/var/lib/hy2-watchdog`; inspect logs with `journalctl -t hy2-watchdog`.
+
+Setup: open `hy2`, choose menu item **17**, then configure Telegram Bot Token and Chat ID. Select the 24-hour default or a custom interval. Menu item 17 also provides status, an immediate health check, and an explicitly confirmed manual restart of all managed nodes.
+
+Limitations: health checks verify the local systemd service, configuration-file presence, and ACME rate-limit evidence. They do not prove remote client connectivity, external UDP reachability, or end-to-end proxy forwarding. Telegram delivery requires outbound HTTPS access. The scheduled restart applies only to services created by this manager and identified by its Hysteria executable/configuration paths.
