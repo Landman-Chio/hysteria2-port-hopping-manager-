@@ -3,7 +3,8 @@ set -Eeuo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/bin" "$tmp/etc" "$tmp/state"
+mkdir -p "$tmp/bin" "$tmp/etc" "$tmp/state" "$tmp/units"
+touch "$tmp/units/hysteria2-hop.service"
 cat > "$tmp/etc/monitor.env" <<'EOF'
 TELEGRAM_BOT_TOKEN=123456:abcdefghijklmnopqrstuvwxyzABCDE
 TELEGRAM_CHAT_ID=123456789
@@ -33,7 +34,7 @@ chmod +x "$tmp/bin/"*
 touch "$tmp/etc/config.yaml"
 export PATH="$tmp/bin:$PATH"
 export MOCK_RESTARTS="$tmp/restarts" MOCK_NOTIFICATIONS="$tmp/notifications"
-export HY2_TEST_BASE="$tmp/etc" HY2_TEST_STATE_DIR="$tmp/state" HY2_TEST_LOCK_FILE="$tmp/lock"
+export HY2_TEST_BASE="$tmp/etc" HY2_TEST_STATE_DIR="$tmp/state" HY2_TEST_LOCK_FILE="$tmp/lock" HY2_TEST_UNIT_DIR="$tmp/units"
 export TELEGRAM_BOT_TOKEN=unused TELEGRAM_CHAT_ID=unused
 helper="$ROOT/hy2-watchdog.sh"
 bash -n "$helper"
