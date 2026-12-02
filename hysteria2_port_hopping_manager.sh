@@ -2,8 +2,9 @@
 # Hysteria 2 Port-Hopping Manager v1.4.4
 # Ubuntu 22.04/24.04. Dedicated service; does not modify S-UI/Xray.
 set -Eeuo pipefail
-VERSION="1.7.0"
+VERSION="1.8.0"
 REPO_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hysteria2_port_hopping_manager.sh?cache=151unicode"
+WATCHDOG_RAW_URL="https://raw.githubusercontent.com/Landman-Chio/hysteria2-port-hopping-manager-/main/hy2-watchdog.sh"
 DOWNLOAD_TIMEOUT=30
 SERVICE="hysteria2-hop"
 BASE="/etc/hysteria2-hop"
@@ -1004,6 +1005,123 @@ diagnostics_menu(){
   esac
 }
 
+# -------------------- v1.8.0 Telegram monitoring and scheduled restart --------------------
+monitoring_setup(){
+  need_root
+  local token chat interval tmp
+  echo 'Telegram 通知配置（Bot Token 和 Chat ID 仅写入 root-only 文件）'
+  token="$(ask 'Telegram Bot Token')"
+  chat="$(ask 'Telegram Chat ID')"
+  [[ "$token" =~ ^[0-9]{5,}:[A-Za-z0-9_-]{20,}$ ]] || die 'Telegram Bot Token 格式不正确'
+  [[ "$chat" =~ ^-?[0-9]{5,}$ ]] || die 'Telegram Chat ID 格式不正确'
+  echo '定时重启间隔：'
+  echo '1) 24 小时（默认）'
+  echo '2) 自定义（6-720 小时）'
+  local choice
+  choice="$(ask '请选择 [1/2]' '1')"
+  case "$choice" in
+    1) interval=24 ;;
+    2) interval="$(ask '输入间隔小时数 [6-720]')"; [[ "$interval" =~ ^[0-9]+$ ]] && (( interval >= 6 && interval <= 720 )) || die '自定义间隔必须为 6-720 小时' ;;
+    *) die '无效选项' ;;
+  esac
+  mkdir -p "$BASE" /var/lib/hy2-watchdog
+  chmod 700 "$BASE" /var/lib/hy2-watchdog
+  tmp="$(mktemp)"
+  if ! curl -fL --retry 3 --connect-timeout 10 --max-time "$DOWNLOAD_TIMEOUT" "$WATCHDOG_RAW_URL" -o "$tmp"; then rm -f "$tmp"; die '无法下载 Telegram 监控组件' ; fi
+  bash -n "$tmp" || { rm -f "$tmp"; die '监控组件语法检查失败，拒绝安装'; }
+  install -m 0750 "$tmp" /usr/local/sbin/hy2-watchdog
+  rm -f "$tmp"
+  umask 077
+  cat > "$BASE/monitor.env" <<EOF
+TELEGRAM_BOT_TOKEN="$token"
+TELEGRAM_CHAT_ID="$chat"
+RESTART_INTERVAL_HOURS="$interval"
+EOF
+  chmod 600 "$BASE/monitor.env"
+  cat > /etc/systemd/system/hy2-watchdog.service <<'EOF'
+[Unit]
+Description=Hysteria2 node health watchdog
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hy2-watchdog health
+EOF
+  cat > /etc/systemd/system/hy2-watchdog.timer <<'EOF'
+[Unit]
+Description=Run Hysteria2 health watchdog every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=15s
+Unit=hy2-watchdog.service
+
+[Install]
+WantedBy=timers.target
+EOF
+  cat > /etc/systemd/system/hy2-scheduled-restart.service <<'EOF'
+[Unit]
+Description=Scheduled restart of manager-owned Hysteria2 nodes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hy2-watchdog restart
+EOF
+  cat > /etc/systemd/system/hy2-scheduled-restart.timer <<EOF
+[Unit]
+Description=Scheduled Hysteria2 node restart timer
+
+[Timer]
+OnBootSec=${interval}h
+OnUnitActiveSec=${interval}h
+AccuracySec=5min
+Unit=hy2-scheduled-restart.service
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now hy2-watchdog.timer hy2-scheduled-restart.timer
+  info 'Telegram 故障监控已启用（每分钟检查一次）'
+  info "所有受管理节点的定时重启已设置为每 ${interval} 小时一次"
+  warn '首次定时重启将在完整间隔后执行；故障通知在检测到状态变化时发送。'
+  warn 'ACME HTTP 429 限流期间会跳过该节点的定时重启。'
+  warn '请勿分享 /etc/hysteria2-hop/monitor.env；其中包含 Telegram Bot Token。'
+}
+
+monitoring_status(){
+  echo '========== 监控与定时重启状态 =========='
+  systemctl --no-pager status hy2-watchdog.timer hy2-scheduled-restart.timer 2>/dev/null || true
+  systemctl list-timers --all 'hy2-*' --no-pager 2>/dev/null || true
+  if [[ -r "$BASE/monitor.env" ]]; then
+    local interval
+    interval="$(awk -F= '/^RESTART_INTERVAL_HOURS=/{gsub(/"/,"",$2);print $2}' "$BASE/monitor.env")"
+    echo "定时重启间隔：${interval:-未知} 小时"
+    echo 'Telegram Token：已配置（不显示密钥）'
+  else echo 'Telegram 通知：尚未配置'; fi
+}
+
+monitoring_menu(){
+  need_root
+  echo '========== 自动监控 / Telegram 通知 / 定时重启 =========='
+  echo '1) 配置或修改 Telegram 通知与定时重启'
+  echo '2) 查看监控状态'
+  echo '3) 立即执行一次健康检查'
+  echo '4) 立即执行一次定时重启（会重启全部受管理节点）'
+  echo '0) 返回'
+  local choice confirm
+  read -r -p '请选择 [0-4]: ' choice
+  case "$choice" in
+    1) monitoring_setup ;;
+    2) monitoring_status ;;
+    3) /usr/local/sbin/hy2-watchdog health ;;
+    4) read -r -p '确认重启所有受管理节点？输入 RESTART-ALL: ' confirm; [[ "$confirm" == RESTART-ALL ]] || { info '已取消'; return 0; }; /usr/local/sbin/hy2-watchdog restart ;;
+    0) return 0 ;;
+    *) warn '无效选项' ;;
+  esac
+}
+
 menu(){
   if [[ $EUID -eq 0 ]]; then
     install_shortcut >/dev/null 2>&1 || warn "未能安装 hy2 快捷命令；当前菜单仍可继续使用。"
@@ -1027,8 +1145,9 @@ menu(){
   echo "14) 开机自启动设置"
   echo "15) 多节点管理（节点标识支持中文、/、.、-）"
   echo "16) 全自动节点诊断与安全修复"
+  echo "17) 自动监控 / Telegram 通知 / 定时重启"
   echo "0) 退出"
-  read -r -p "请选择 [0-16]: " choice
+  read -r -p "请选择 [0-17]: " choice
   case "$choice" in
     1) install_or_configure ;;
     2) update_core ;;
@@ -1046,6 +1165,7 @@ menu(){
     14) autostart_settings ;;
     15) managed_node_menu ;;
     16) diagnostics_menu ;;
+    17) monitoring_menu ;;
     0) exit 0 ;;
     *) die "无效选项" ;;
   esac
