@@ -81,6 +81,15 @@ install_shortcut(){
 remove_shortcut(){
   rm -f "$COMMAND" "$MANAGER"
 }
+disable_monitoring(){
+  # Stop only the monitoring units owned by this manager.
+  systemctl disable --now hy2-watchdog.timer hy2-scheduled-restart.timer 2>/dev/null || true
+  systemctl stop hy2-watchdog.service hy2-scheduled-restart.service 2>/dev/null || true
+  rm -f /etc/systemd/system/hy2-watchdog.timer /etc/systemd/system/hy2-watchdog.service
+  rm -f /etc/systemd/system/hy2-scheduled-restart.timer /etc/systemd/system/hy2-scheduled-restart.service
+  rm -f /usr/local/sbin/hy2-watchdog
+  systemctl daemon-reload
+}
 purge_everything(){
   need_root
   echo
@@ -101,6 +110,7 @@ purge_everything(){
     range="$(sed -n 's/^[[:space:]]*listen:[[:space:]]*["'\''"]*:\([0-9][0-9]*-[0-9][0-9]*\)["'\''"]*[[:space:]]*$/\1/p' "$CONFIG" | head -n1 || true)"
   fi
 
+  disable_monitoring
   systemctl disable --now "$SERVICE" 2>/dev/null || true
   rm -f "$UNIT"
   systemctl daemon-reload
@@ -110,7 +120,7 @@ purge_everything(){
     ufw --force delete allow "${range}/udp" >/dev/null 2>&1 || true
   fi
 
-  rm -rf "$BASE"
+  rm -rf "$BASE" /var/lib/hy2-watchdog
   rm -f "$BIN"
   remove_shortcut
 
@@ -600,6 +610,7 @@ uninstall(){
   [[ "$confirm" == "DELETE" ]] || { info "已取消"; return; }
   mkdir -p "$BACKUP"; chmod 700 "$BACKUP"
   [[ ! -d "$BASE" ]] || cp -a "$BASE" "$BACKUP/before-uninstall-$(date +%Y%m%d-%H%M%S)"
+  disable_monitoring
   systemctl disable --now "$SERVICE" 2>/dev/null || true
   rm -f "$UNIT" "$BIN"
   systemctl daemon-reload
