@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-BASE=/etc/hysteria2-hop
+BASE="${HY2_TEST_BASE:-/etc/hysteria2-hop}"
 ENV_FILE=$BASE/monitor.env
-STATE_DIR=/var/lib/hy2-watchdog
-LOCK_FILE=/run/lock/hy2-watchdog.lock
+STATE_DIR="${HY2_TEST_STATE_DIR:-/var/lib/hy2-watchdog}"
+LOCK_FILE="${HY2_TEST_LOCK_FILE:-/run/lock/hy2-watchdog.lock}"
 LOG_TAG=hy2-watchdog
 [[ -r $ENV_FILE ]] || { logger -t "$LOG_TAG" 'monitor.env missing'; exit 1; }
 set -a
