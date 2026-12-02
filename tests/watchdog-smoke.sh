@@ -33,7 +33,7 @@ MOCK
 chmod +x "$tmp/bin/"*
 printf 'listen: ":12345-23456"\n' > "$tmp/etc/config.yaml"
 export PATH="$tmp/bin:$PATH"
-export MOCK_RESTARTS="$tmp/restarts" MOCK_NOTIFICATIONS="$tmp/notifications"
+export MOCK_RESTARTS="$tmp/restarts" MOCK_NOTIFICATIONS="$tmp/notifications" MOCK_JOURNAL_ARGS="$tmp/journal-args"
 export HY2_TEST_BASE="$tmp/etc" HY2_TEST_STATE_DIR="$tmp/state" HY2_TEST_LOCK_FILE="$tmp/lock" HY2_TEST_UNIT_DIR="$tmp/units"
 export TELEGRAM_BOT_TOKEN=unused TELEGRAM_CHAT_ID=unused
 helper="$ROOT/hy2-watchdog.sh"
@@ -50,9 +50,14 @@ MOCK_ACTIVE=active bash "$helper" health
 [[ "$(cat "$tmp/state/hysteria2-hop.state")" == ok ]]
 [[ "$(wc -l < "$MOCK_NOTIFICATIONS")" -eq 2 ]]
 
-# ACME HTTP 429 suppresses scheduled restart.
+# ACME HTTP 429 is not a node-down fault when the service itself is healthy.
+MOCK_ACTIVE=active MOCK_LOGS='authorization failed: HTTP 429 rateLimited' bash "$helper" health
+[[ "$(wc -l < "$MOCK_NOTIFICATIONS")" -eq 2 ]]
+
+# Recent ACME HTTP 429 suppresses scheduled restart (bounded to the last 2 hours).
 MOCK_LOGS='authorization failed: HTTP 429 rateLimited' bash "$helper" restart
 [[ ! -s "$MOCK_RESTARTS" ]]
+grep -Fq -- '--since 2 hours ago' "$MOCK_JOURNAL_ARGS"
 
 # Healthy node is restarted by the scheduled worker.
 MOCK_LOGS='' bash "$helper" restart
